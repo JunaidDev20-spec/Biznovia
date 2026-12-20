@@ -3,7 +3,9 @@ import { AuthProvider } from "./lib/auth.tsx";
 import { BusinessProvider } from "./lib/business-provider.tsx";
 import { useAuth } from "./lib/useAuth.ts";
 import { Layout } from "./components/Layout.tsx";
+import { PublicLayout } from "./components/public/PublicLayout.tsx";
 import { Spinner } from "./components/ui.tsx";
+import Home from "./pages/home/Home.tsx";
 import Login from "./pages/Login.tsx";
 import TeacherDashboard from "./pages/teacher/Dashboard.tsx";
 import Cohorts from "./pages/teacher/Cohorts.tsx";
@@ -41,21 +43,16 @@ function ProtectedLayout() {
     );
 }
 
-function RoleRedirect() {
-  const { user, loading } = useAuth();
-  if (loading) return <Spinner className="min-h-screen" />;
-  if (!user) return <Navigate to="/login" replace />;
-  return <Navigate to={user.role === "ADMIN" ? "/admin" : user.role === "TEACHER" ? "/teacher" : "/student"} replace />;
-}
-
 export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
         <Routes>
+          <Route element={<PublicLayout />}>
+            <Route path="/" element={<Home />} />
+          </Route>
           <Route path="/login" element={<Login />} />
           <Route element={<ProtectedLayout />}>
-            <Route path="/" element={<RoleRedirect />} />
             <Route path="/teacher" element={<TeacherDashboard />} />
             <Route path="/teacher/cohorts" element={<Cohorts />} />
             <Route path="/teacher/cohorts/:id" element={<CohortDetail />} />

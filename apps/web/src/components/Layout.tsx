@@ -1,5 +1,6 @@
 import { NavLink, useNavigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../lib/useAuth.ts";
+import { getRoleHome } from "../lib/routes.ts";
 import type { AuthUser } from "../lib/auth-context.ts";
 import { Avatar, Icon } from "./ui.tsx";
 import { ThemeToggle } from "./ThemeToggle.tsx";
@@ -283,10 +284,7 @@ export function Layout() {
         : studentNav,
     [user?.role],
   );
-  const home =
-    user?.role === "ADMIN" ? "/admin"
-    : user?.role === "TEACHER" ? "/teacher"
-    : "/student";
+  const home = user ? getRoleHome(user.role) : "/student";
 
   const [collapsed, setCollapsed] = useState(() => {
     if (typeof window === "undefined") return true;
