@@ -2,6 +2,7 @@ import prisma from "../lib/prisma.js";
 import { notFound, forbidden, conflict } from "../lib/errors.js";
 import { writeAuditTx } from "./audit.js";
 import { acquireBusinessLock } from "./business-lock.js";
+import { assertTeacherBusinessAccess } from "./authorization.js";
 import type { Prisma } from "@prisma/client";
 
 /**
@@ -25,6 +26,10 @@ async function verifyBusinessAccess(
 
   if (requireApproved && business.status !== "APPROVED") {
     throw forbidden("Business must be approved before performing this action");
+  }
+
+  if (role === "TEACHER") {
+    await assertTeacherBusinessAccess(prisma, schoolId, role, userId, businessId);
   }
 
   // Students must be team members
@@ -138,6 +143,10 @@ export async function getProduct(schoolId: string, productId: string, role: stri
     },
   });
   if (!product) throw notFound("Product not found");
+
+  if (role === "TEACHER") {
+    await assertTeacherBusinessAccess(prisma, schoolId, role, userId, product.businessId);
+  }
 
   if (role === "STUDENT") {
     if (product.business.team.members.length === 0) {

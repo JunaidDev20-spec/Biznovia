@@ -2,7 +2,14 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import app from "../app.js";
 import prisma from "../lib/prisma.js";
-import { createSecondSchool, cleanupSecondSchool, emailFor } from "./helpers.js";
+import {
+  createSecondSchool,
+  cleanupSecondSchool,
+  createAssignedProgram,
+  assignBusinessToProgram,
+  cleanupAssignedProgram,
+  createRosterLinkedStudent,
+} from "./helpers.js";
 import { findDemoAccount } from "../lib/demo-accounts.js";
 
 /**
@@ -13,9 +20,12 @@ import { findDemoAccount } from "../lib/demo-accounts.js";
  * advisory-lock serialization between suspension and financial mutations.
  */
 
+let adminToken: string;
 let teacherToken: string;
 let teacherId: string;
 let schoolId: string;
+let assignedYearId: string;
+let assignedProgramId: string;
 let teacherBToken: string;
 let secondSchool: Awaited<ReturnType<typeof createSecondSchool>>;
 
@@ -54,6 +64,7 @@ let auditFailure: Scenario;
 
 const created = {
   users: [] as string[],
+  rosterIds: [] as string[],
   cohorts: [] as string[],
   teams: [] as string[],
   invitations: [] as string[],
@@ -76,21 +87,13 @@ async function login(email: string, password: string) {
 }
 
 async function createStudent(teamId: string, name: string, username: string) {
-  const inv = await request(app)
-    .post(`/api/cohorts/${cohortId}/invitations`)
-    .set("Authorization", `Bearer ${teacherToken}`)
-    .set("Idempotency-Key", key("inv"))
-    .send({ teamId, expiresInHours: 24 });
-  expect(inv.status).toBe(201);
-  created.invitations.push(inv.body.data.invitation.id);
-
-  const reg = await request(app)
-    .post("/api/auth/register-student")
-    .set("Idempotency-Key", key("reg"))
-    .send({ invitationToken: inv.body.data.token, name, username, email: emailFor(username), password: "suspension123" });
-  expect(reg.status).toBe(201);
-  created.users.push(reg.body.data.user.id);
-  return { token: reg.body.data.token as string, id: reg.body.data.user.id as string };
+  const student = await createRosterLinkedStudent(schoolId, name, username, {
+    teamId,
+    password: "suspension123",
+  });
+  created.users.push(student.user.id);
+  created.rosterIds.push(student.roster.id);
+  return { token: student.token, id: student.user.id };
 }
 
 async function post(path: string, token: string, body: string | object | undefined, prefix = "req") {
@@ -142,7 +145,7 @@ async function installAuditLogFailure(businessId: string) {
     CREATE FUNCTION youthbiz_test_fail_audit_log()
     RETURNS trigger AS $$
     BEGIN
-      IF NEW."entityId" = '${businessId}'::uuid AND NEW."action" = 'SUSPEND' THEN
+      IF NEW."entityId" = '${businessId}' AND NEW."action" = 'SUSPEND' THEN
         RAISE EXCEPTION 'forced AuditLog failure';
       END IF;
       RETURN NEW;
@@ -162,7 +165,7 @@ async function removeAuditLogFailure() {
 }
 
 async function createScenario(label: string): Promise<Scenario> {
-  const teamRes = await post(`/api/cohorts/${cohortId}/teams`, teacherToken, { name: `${label} Team ${Date.now()}` }, "team");
+  const teamRes = await post(`/api/cohorts/${cohortId}/teams`, adminToken, { name: `${label} Team ${Date.now()}` }, "team");
   expect(teamRes.status).toBe(201);
   const scenarioTeamId = teamRes.body.data.id as string;
   created.teams.push(scenarioTeamId);
@@ -178,6 +181,7 @@ async function createScenario(label: string): Promise<Scenario> {
   expect(bizRes.status).toBe(201);
   const scenarioBusinessId = bizRes.body.data.id as string;
   created.businesses.push(scenarioBusinessId);
+  await assignBusinessToProgram(schoolId, scenarioBusinessId, assignedYearId, assignedProgramId);
   expect((await post(`/api/businesses/${scenarioBusinessId}/approve`, teacherToken, {}, "approve")).status).toBe(200);
 
   return { businessId: scenarioBusinessId, studentToken: student.token, studentId: student.id };
@@ -226,6 +230,13 @@ async function addExpense(scenario: Scenario): Promise<string> {
 }
 
 beforeAll(async () => {
+  const admin = await login(findDemoAccount("ADMIN")!.email, findDemoAccount("ADMIN")!.password);
+  adminToken = admin.token;
+  const adminRecord = await prisma.user.findFirstOrThrow({
+    where: { email: findDemoAccount("ADMIN")!.email, role: "ADMIN", schoolId: admin.schoolId },
+    select: { id: true },
+  });
+
   const teacher = await login(findDemoAccount("TEACHER")!.email, findDemoAccount("TEACHER")!.password);
   teacherToken = teacher.token;
   schoolId = teacher.schoolId;
@@ -236,22 +247,26 @@ beforeAll(async () => {
   });
   teacherId = teacherRecord.id;
 
+  const assigned = await createAssignedProgram(schoolId, teacherId, adminRecord.id, "Suspension Program");
+  assignedYearId = assigned.academicYear.id;
+  assignedProgramId = assigned.program.id;
+
   secondSchool = await createSecondSchool();
   created.secondSchoolId = secondSchool.school.id;
   const teacherB = await login(secondSchool.teacher.email, "teacherB123");
   teacherBToken = teacherB.token;
 
-  const cohortRes = await post("/api/cohorts", teacherToken, { name: `Suspension Cohort ${Date.now()}` }, "cohort");
+  const cohortRes = await post("/api/cohorts", adminToken, { name: `Suspension Cohort ${Date.now()}` }, "cohort");
   expect(cohortRes.status).toBe(201);
   cohortId = cohortRes.body.data.id;
   created.cohorts.push(cohortId);
 
-  const teamRes = await post(`/api/cohorts/${cohortId}/teams`, teacherToken, { name: "Suspension Team" }, "team");
+  const teamRes = await post(`/api/cohorts/${cohortId}/teams`, adminToken, { name: "Suspension Team" }, "team");
   expect(teamRes.status).toBe(201);
   teamId = teamRes.body.data.id;
   created.teams.push(teamId);
 
-  const pendingTeamRes = await post(`/api/cohorts/${cohortId}/teams`, teacherToken, { name: "Pending Suspension Team" }, "team");
+  const pendingTeamRes = await post(`/api/cohorts/${cohortId}/teams`, adminToken, { name: "Pending Suspension Team" }, "team");
   expect(pendingTeamRes.status).toBe(201);
   pendingTeamId = pendingTeamRes.body.data.id;
   created.teams.push(pendingTeamId);
@@ -268,12 +283,14 @@ beforeAll(async () => {
   expect(bizRes.status).toBe(201);
   businessId = bizRes.body.data.id;
   created.businesses.push(businessId);
+  await assignBusinessToProgram(schoolId, businessId, assignedYearId, assignedProgramId);
   expect((await post(`/api/businesses/${businessId}/approve`, teacherToken, {}, "approve")).status).toBe(200);
 
   const pendingBizRes = await post("/api/businesses", pendingStudentToken, { teamId: pendingTeamId, name: `Pending Suspension Biz ${Date.now()}` }, "biz");
   expect(pendingBizRes.status).toBe(201);
   pendingBusinessId = pendingBizRes.body.data.id;
   created.businesses.push(pendingBusinessId);
+  await assignBusinessToProgram(schoolId, pendingBusinessId, assignedYearId, assignedProgramId);
 
   const productRes = await post(`/api/businesses/${businessId}/products`, studentToken, { name: `Suspension Product ${Date.now()}` }, "product");
   expect(productRes.status).toBe(201);
@@ -349,7 +366,11 @@ afterAll(async () => {
   await prisma.teamMember.deleteMany({ where: { teamId: { in: created.teams } } }).catch(() => {});
   await prisma.team.deleteMany({ where: { id: { in: created.teams } } }).catch(() => {});
   await prisma.cohort.deleteMany({ where: { id: { in: created.cohorts } } }).catch(() => {});
+  await prisma.institutionStudent.deleteMany({ where: { id: { in: created.rosterIds } } }).catch(() => {});
   await prisma.user.deleteMany({ where: { id: { in: created.users } } }).catch(() => {});
+  if (assignedYearId && assignedProgramId) {
+    await cleanupAssignedProgram(schoolId, assignedYearId, assignedProgramId);
+  }
   if (created.secondSchoolId) await cleanupSecondSchool(created.secondSchoolId).catch(() => {});
 });
 

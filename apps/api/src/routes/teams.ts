@@ -10,7 +10,8 @@ const router = Router();
 router.use(requireAuth);
 
 // GET /api/teams/:id
-router.get("/:id", async (req, res, next) => {
+// Teachers and admins can read teams in their school; students can only read their own.
+router.get("/:id", requireRole("ADMIN", "TEACHER", "STUDENT"), async (req, res, next) => {
   try {
     if (req.user!.role === "STUDENT") {
       // Students can only view their own team
@@ -19,8 +20,12 @@ router.get("/:id", async (req, res, next) => {
       if (!found) return failure(res, "You can only view your own team", 403);
       return success(res, found);
     }
-    // Teachers can view any team in their school
-    const team = await cohortService.getTeam(req.user!.schoolId, paramId(req));
+    // Admins and teachers can view teams in their school.
+    const team = await cohortService.getTeam(
+      req.user!.schoolId,
+      paramId(req),
+      req.user!.role === "TEACHER",
+    );
     return success(res, team);
   } catch (err) {
     next(err);
@@ -28,7 +33,8 @@ router.get("/:id", async (req, res, next) => {
 });
 
 // GET /api/teams/:id/members
-router.get("/:id/members", async (req, res, next) => {
+// Student roster visibility remains limited to admins and students viewing their own team.
+router.get("/:id/members", requireRole("ADMIN", "STUDENT"), async (req, res, next) => {
   try {
     const members = await teamService.getTeamMembers(
       req.user!.schoolId,
@@ -42,8 +48,8 @@ router.get("/:id/members", async (req, res, next) => {
   }
 });
 
-// POST /api/teams/:id/members — teacher only
-router.post("/:id/members", requireRole("TEACHER"), async (req, res, next) => {
+// POST /api/teams/:id/members
+router.post("/:id/members", requireRole("ADMIN"), async (req, res, next) => {
   try {
     const parsed = addTeamMemberSchema.safeParse(req.body);
     if (!parsed.success) {

@@ -10,6 +10,7 @@ let mockAuthState: AuthState = {
   login: vi.fn(),
   logout: vi.fn(),
   refresh: vi.fn(),
+  establishSession: vi.fn(),
 };
 
 vi.mock("./lib/useAuth.ts", () => ({
@@ -50,6 +51,7 @@ beforeEach(() => {
     login: vi.fn(),
     logout: vi.fn(),
     refresh: vi.fn(),
+    establishSession: vi.fn(),
   };
   window.history.pushState({}, "", "/");
   Object.defineProperty(window, "matchMedia", {

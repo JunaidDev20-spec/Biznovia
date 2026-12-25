@@ -15,3 +15,4 @@ export * from "./schemas/finance.js";
 
 // Institutional readiness
 export * from "./schemas/institutional.js";
+export * from "./roster-csv.js";

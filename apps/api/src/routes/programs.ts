@@ -3,6 +3,7 @@ import { success, failure, paramId } from "../lib/api-response.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { createProgramInvitationSchema } from "@biznovia/shared";
 import * as programService from "../services/program.js";
+import * as authorizationService from "../services/student-authorization.js";
 
 const router = Router();
 
@@ -36,7 +37,7 @@ router.get("/:id/enrollments", async (req, res, next) => {
 
 router.post(
   "/:id/invitations",
-  requireRole("TEACHER", "ADMIN"),
+  requireRole("TEACHER"),
   async (req, res, next) => {
     try {
       const parsed = createProgramInvitationSchema.safeParse(req.body ?? {});
@@ -44,35 +45,36 @@ router.post(
         return failure(res, parsed.error.issues[0]?.message ?? "Invalid request", 400);
       }
 
-      // Teachers must be assigned to the program to issue invitations.
-      if (req.user!.role === "TEACHER") {
-        const assignment = await programService.listAssignments(
-          req.user!.schoolId,
-          paramId(req),
-        );
-        const isAssigned = assignment.some(
-          (a) => a.teacher.id === req.user!.userId,
-        );
-        if (!isAssigned) {
-          return failure(
-            res,
-            "You are not assigned to this program",
-            403,
-          );
-        }
-      }
-
-      const result = await programService.createProgramInvitation(
+      const result = await authorizationService.authorizeRosterStudents(
         req.user!.schoolId,
         req.user!.userId,
-        paramId(req),
         {
+          institutionStudentIds: [parsed.data.institutionStudentId],
+          programId: paramId(req),
           cohortId: parsed.data.cohortId,
           teamId: parsed.data.teamId,
           expiresInHours: parsed.data.expiresInHours,
         },
       );
-      return success(res, result, 201);
+      const issued = result.invitations[0];
+      if (!issued) {
+        throw new Error("Roster authorization did not return an invitation");
+      }
+
+      return success(
+        res,
+        {
+          invitation: {
+            ...issued.invitation,
+            programId: paramId(req),
+            cohortId: parsed.data.cohortId,
+            teamId: parsed.data.teamId ?? null,
+            redeemedAt: null,
+          },
+          token: issued.token,
+        },
+        201,
+      );
     } catch (err) {
       next(err);
     }

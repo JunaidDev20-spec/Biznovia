@@ -36,10 +36,24 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   try {
     const user = await prisma.user.findUnique({
       where: { id_schoolId: { id: payload.userId, schoolId: payload.schoolId } },
-      select: { id: true, schoolId: true, role: true, status: true },
+      select: {
+        id: true,
+        schoolId: true,
+        role: true,
+        status: true,
+        institutionStudent: { select: { schoolId: true, status: true } },
+      },
     });
     if (!user) return failure(res, "Invalid or expired token", 401);
     if (user.status !== "ACTIVE") return failure(res, "Account is not active", 401);
+    if (
+      user.role === "STUDENT" &&
+      (!user.institutionStudent ||
+        user.institutionStudent.schoolId !== user.schoolId ||
+        user.institutionStudent.status !== "ACTIVE")
+    ) {
+      return failure(res, "Student is not active in the institution roster", 403);
+    }
 
     req.user = { ...payload, schoolId: user.schoolId, role: user.role };
     next();

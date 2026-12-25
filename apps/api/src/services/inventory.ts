@@ -3,6 +3,7 @@ import { notFound, forbidden, badRequest } from "../lib/errors.js";
 import type { Prisma } from "@prisma/client";
 import { writeAuditTx } from "./audit.js";
 import { acquireBusinessLock } from "./business-lock.js";
+import { assertTeacherBusinessAccess } from "./authorization.js";
 
 const MAX_INT32 = 2_147_483_647;
 
@@ -26,6 +27,9 @@ async function verifyProductAccess(
     if (product.business.status !== "APPROVED") {
       throw forbidden("Business must be approved before stock-in");
     }
+  }
+  if (role === "TEACHER") {
+    await assertTeacherBusinessAccess(tx, schoolId, role, userId, product.businessId);
   }
   if (role === "STUDENT") {
     if (product.business.team.members.length === 0) throw forbidden("You are not a member of this business's team");

@@ -29,3 +29,14 @@ export const registerStudentSchema = z.object({
 });
 
 export type RegisterStudentInput = z.infer<typeof registerStudentSchema>;
+
+export const activateStudentSchema = z.object({
+  invitationToken: z.string().trim().min(1).max(256),
+  username: z.string().trim().min(3).max(64).regex(/^[a-z0-9_]+$/, {
+    message: "Username may only contain lowercase letters, numbers and underscores",
+  }),
+  email: emailField,
+  password: z.string().min(8).max(128),
+});
+
+export type ActivateStudentInput = z.infer<typeof activateStudentSchema>;

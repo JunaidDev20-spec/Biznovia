@@ -1,6 +1,5 @@
 import "./lib/env.js";
 import express from "express";
-import cors from "cors";
 import authRoutes from "./routes/auth.js";
 import cohortRoutes from "./routes/cohorts.js";
 import teamRoutes from "./routes/teams.js";
@@ -12,15 +11,21 @@ import saleRoutes from "./routes/sales.js";
 import expenseRoutes from "./routes/expenses.js";
 import reversalRequestRoutes from "./routes/reversal-requests.js";
 import adminRoutes from "./routes/admin.js";
+import institutionStudentRoutes from "./routes/institution-students.js";
 import programRoutes from "./routes/programs.js";
 import businessPlanRoutes from "./routes/business-plans.js";
 import consentRoutes from "./routes/consent.js";
 import { failure } from "./lib/api-response.js";
 import { HttpError } from "./lib/errors.js";
+import { createCorsMiddleware } from "./lib/cors.js";
+import { env } from "./lib/env.js";
 
 const app = express();
 
-app.use(cors());
+app.use(createCorsMiddleware({
+  nodeEnv: env.NODE_ENV,
+  frontendOrigin: env.FRONTEND_ORIGIN,
+}));
 app.use(express.json());
 
 // Health check
@@ -45,6 +50,7 @@ app.use("/api/teacher", teacherRoutes);
 app.use("/api/sales", saleRoutes);
 app.use("/api/expenses", expenseRoutes);
 app.use("/api/reversal-requests", reversalRequestRoutes);
+app.use("/api/admin", institutionStudentRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/programs", programRoutes);
 app.use("/api/business-plans", businessPlanRoutes);

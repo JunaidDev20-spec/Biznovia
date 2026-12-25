@@ -87,8 +87,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoading(false);
   }, []);
 
+  const establishSession = useCallback(async (token: string) => {
+    authVersionRef.current += 1;
+    setToken(token);
+    setLoading(true);
+    await refresh();
+  }, [refresh]);
+
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, refresh }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, refresh, establishSession }}>
       {children}
     </AuthContext.Provider>
   );

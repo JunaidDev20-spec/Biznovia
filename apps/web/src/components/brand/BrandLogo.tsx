@@ -35,7 +35,7 @@
  * without regenerating image assets.
  */
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { cn } from "../../lib/cn.ts";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -82,6 +82,23 @@ const WORDMARK_GAP: Record<LogoSize, string> = {
   xl: "14px",
 };
 
+function getThemeSurface(): "dark" | "light" {
+  return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+}
+
+function getServerThemeSurface(): "dark" | "light" {
+  return "light";
+}
+
+function subscribeToTheme(onStoreChange: () => void) {
+  const observer = new MutationObserver(onStoreChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
+  return () => observer.disconnect();
+}
+
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export function BrandLogo({
@@ -91,28 +108,12 @@ export function BrandLogo({
   className = "",
   alt,
 }: BrandLogoProps) {
-  // Resolve the actual surface when "auto"
-  const [resolvedSurface, setResolvedSurface] = useState<"dark" | "light">(() => {
-    if (surface !== "auto") return surface;
-    if (typeof document === "undefined") return "light";
-    return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
-  });
-
-  useEffect(() => {
-    if (surface !== "auto") {
-      setResolvedSurface(surface);
-      return;
-    }
-    // Stay in sync with the app-wide theme toggle
-    const sync = () => {
-      setResolvedSurface(
-        document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light",
-      );
-    };
-    const obs = new MutationObserver(sync);
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => obs.disconnect();
-  }, [surface]);
+  const themeSurface = useSyncExternalStore(
+    subscribeToTheme,
+    getThemeSurface,
+    getServerThemeSurface,
+  );
+  const resolvedSurface = surface === "auto" ? themeSurface : surface;
 
   const markH   = MARK_HEIGHT[size];
   // The leaf-mark asset is 1774×887 — aspect ratio ≈ 2:1 — so width ≈ 2× height.

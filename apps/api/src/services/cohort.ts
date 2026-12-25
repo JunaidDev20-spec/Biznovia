@@ -19,7 +19,15 @@ export async function createCohort(schoolId: string, name: string, startDate?: s
   });
 }
 
-export async function getCohorts(schoolId: string) {
+export async function getCohorts(schoolId: string, minimal = false) {
+  if (minimal) {
+    return prisma.cohort.findMany({
+      where: { schoolId },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, name: true },
+    });
+  }
+
   return prisma.cohort.findMany({
     where: { schoolId },
     orderBy: { createdAt: "desc" },
@@ -27,7 +35,16 @@ export async function getCohorts(schoolId: string) {
   });
 }
 
-export async function getCohort(schoolId: string, cohortId: string) {
+export async function getCohort(schoolId: string, cohortId: string, minimal = false) {
+  if (minimal) {
+    const cohort = await prisma.cohort.findUnique({
+      where: { id_schoolId: { id: cohortId, schoolId } },
+      select: { id: true, name: true },
+    });
+    if (!cohort) throw notFound("Cohort not found");
+    return cohort;
+  }
+
   const cohort = await prisma.cohort.findUnique({
     where: { id_schoolId: { id: cohortId, schoolId } },
     include: { _count: { select: { teams: true, members: true } } },
@@ -56,9 +73,17 @@ export async function createTeam(schoolId: string, cohortId: string, name: strin
   });
 }
 
-export async function getTeams(schoolId: string, cohortId: string) {
+export async function getTeams(schoolId: string, cohortId: string, minimal = false) {
   // Verify cohort belongs to school
-  await getCohort(schoolId, cohortId);
+  await getCohort(schoolId, cohortId, minimal);
+  if (minimal) {
+    return prisma.team.findMany({
+      where: { schoolId, cohortId },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true },
+    });
+  }
+
   return prisma.team.findMany({
     where: { schoolId, cohortId },
     orderBy: { name: "asc" },
@@ -66,7 +91,20 @@ export async function getTeams(schoolId: string, cohortId: string) {
   });
 }
 
-export async function getTeam(schoolId: string, teamId: string) {
+export async function getTeam(schoolId: string, teamId: string, minimal = false) {
+  if (minimal) {
+    const team = await prisma.team.findUnique({
+      where: { id_schoolId: { id: teamId, schoolId } },
+      select: {
+        id: true,
+        name: true,
+        cohort: { select: { name: true } },
+      },
+    });
+    if (!team) throw notFound("Team not found");
+    return team;
+  }
+
   const team = await prisma.team.findUnique({
     where: { id_schoolId: { id: teamId, schoolId } },
     include: {

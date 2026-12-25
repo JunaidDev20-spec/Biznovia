@@ -3,6 +3,11 @@ import { notFound, forbidden, conflict } from "../lib/errors.js";
 import { reverseSaleTx } from "./sale.js";
 import { reverseExpenseTx } from "./expense.js";
 import { writeAuditTx } from "./audit.js";
+import {
+  assertTeacherBusinessAccess,
+  getTeacherAssignedProgramIds,
+  teacherBusinessWhere,
+} from "./authorization.js";
 import type { Prisma, ReversalRequestStatus } from "@prisma/client";
 
 const REQUEST_STATUSES: ReversalRequestStatus[] = [
@@ -234,16 +239,47 @@ export async function listReversalRequests(
   userId: string,
   status?: ReversalRequestStatus,
 ) {
-  return prisma.reversalRequest.findMany({
-    where: {
-      schoolId,
-      ...(role === "STUDENT" ? { requestedById: userId } : {}),
-      ...(status ? { status } : {}),
-    },
-    include: requestInclude,
-    orderBy: { requestedAt: "desc" },
-    take: 200,
-  });
+  if (role === "TEACHER") {
+    const programIds = await getTeacherAssignedProgramIds(prisma, schoolId, userId);
+    if (programIds.length === 0) return [];
+    return prisma.reversalRequest.findMany({
+      where: {
+        schoolId,
+        business: teacherBusinessWhere(schoolId, programIds),
+        ...(status ? { status } : {}),
+      },
+      include: requestInclude,
+      orderBy: { requestedAt: "desc" },
+      take: 200,
+    });
+  }
+
+  if (role === "ADMIN") {
+    return prisma.reversalRequest.findMany({
+      where: {
+        schoolId,
+        ...(status ? { status } : {}),
+      },
+      include: requestInclude,
+      orderBy: { requestedAt: "desc" },
+      take: 200,
+    });
+  }
+
+  if (role === "STUDENT") {
+    return prisma.reversalRequest.findMany({
+      where: {
+        schoolId,
+        requestedById: userId,
+        ...(status ? { status } : {}),
+      },
+      include: requestInclude,
+      orderBy: { requestedAt: "desc" },
+      take: 200,
+    });
+  }
+
+  throw forbidden("You do not have access to reversal requests");
 }
 
 export async function getReversalRequest(
@@ -252,15 +288,31 @@ export async function getReversalRequest(
   role: string,
   userId: string,
 ) {
+  if (role !== "ADMIN" && role !== "TEACHER" && role !== "STUDENT") {
+    throw forbidden("You do not have access to reversal requests");
+  }
+
   const request = await prisma.reversalRequest.findFirst({
     where: { id: requestId, schoolId },
     include: requestInclude,
   });
   if (!request) throw notFound("Reversal request not found");
-  if (role === "STUDENT" && request.requestedById !== userId) {
-    throw notFound("Reversal request not found");
+
+  if (role === "ADMIN") return request;
+
+  if (role === "TEACHER") {
+    await assertTeacherBusinessAccess(prisma, schoolId, role, userId, request.businessId);
+    return request;
   }
-  return request;
+
+  if (role === "STUDENT") {
+    if (request.requestedById !== userId) {
+      throw notFound("Reversal request not found");
+    }
+    return request;
+  }
+
+  throw forbidden("You do not have access to reversal requests");
 }
 
 export async function approveReversalRequestTx(
@@ -276,6 +328,7 @@ export async function approveReversalRequestTx(
       include: { sale: { include: { items: true } }, expense: true },
     });
     if (!request) throw notFound("Reversal request not found");
+    await assertTeacherBusinessAccess(tx, schoolId, "TEACHER", teacherId, request.businessId);
 
     const now = new Date();
     const claimed = await tx.reversalRequest.updateMany({
@@ -380,6 +433,7 @@ export async function rejectReversalRequestTx(
       select: { id: true, businessId: true, status: true },
     });
     if (!request) throw notFound("Reversal request not found");
+    await assertTeacherBusinessAccess(tx, schoolId, "TEACHER", teacherId, request.businessId);
 
     const claimed = await tx.reversalRequest.updateMany({
       where: { id: requestId, schoolId, status: "PENDING" },

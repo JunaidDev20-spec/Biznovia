@@ -3,6 +3,7 @@ import { notFound, forbidden, conflict } from "../lib/errors.js";
 import type { Prisma } from "@prisma/client";
 import { writeAuditTx } from "./audit.js";
 import { acquireBusinessLock } from "./business-lock.js";
+import { assertTeacherBusinessAccess } from "./authorization.js";
 
 async function verifyExpenseAccess(
   tx: Prisma.TransactionClient,
@@ -22,6 +23,9 @@ async function verifyExpenseAccess(
       throw forbidden("Business is suspended; new expenses are not allowed");
     }
     if (business.status !== "APPROVED") throw forbidden("Business must be approved to record expenses");
+  }
+  if (role === "TEACHER") {
+    await assertTeacherBusinessAccess(tx, schoolId, role, userId, businessId);
   }
   if (role === "STUDENT" && business.team.members.length === 0) {
     throw forbidden("You are not a member of this business's team");
@@ -92,6 +96,9 @@ export async function getExpense(schoolId: string, expenseId: string, role: stri
     include: { business: { include: { team: { include: { members: { where: { userId } } } } } }, createdBy: { select: { name: true, username: true } } },
   });
   if (!expense) throw notFound("Expense not found");
+  if (role === "TEACHER") {
+    await assertTeacherBusinessAccess(prisma, schoolId, role, userId, expense.businessId);
+  }
   if (role === "STUDENT" && expense.business.team.members.length === 0) throw forbidden("You do not have access to this expense");
   return expense;
 }
@@ -122,6 +129,9 @@ export async function reverseExpenseTx(
     include: { business: { include: { team: { include: { members: { where: { userId } } } } } } },
   });
   if (!original) throw notFound("Expense not found or already reversed");
+  if (options.actorRole === "TEACHER") {
+    await assertTeacherBusinessAccess(tx, schoolId, options.actorRole, userId, original.businessId);
+  }
 
   if (original.business.status === "SUSPENDED" && !options.allowSuspended) {
     throw forbidden("Business is suspended; a teacher-approved reversal request is required");

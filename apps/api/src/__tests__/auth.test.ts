@@ -106,6 +106,16 @@ describe("POST /api/auth/login", () => {
         },
         select: { id: true, username: true, email: true },
       });
+      await prisma.institutionStudent.create({
+        data: {
+          schoolId: second.school.id,
+          studentCode: `AUTH-${username}`,
+          studentCodeKey: `auth-${username}`.toLowerCase(),
+          fullName: "Active Student",
+          classGrade: "Test",
+          userId: active.id,
+        },
+      });
 
       const login = await request(app).post("/api/auth/login").send({
         email: active.email,
@@ -122,6 +132,35 @@ describe("POST /api/auth/login", () => {
       const after = await request(app).get("/api/auth/me").set("Authorization", `Bearer ${token}`);
       expect(after.status).toBe(401);
       expect(after.body.success).toBe(false);
+    } finally {
+      await cleanupSecondSchool(second.school.id);
+    }
+  });
+
+  it("denies an active student account without a roster link", async () => {
+    const second = await createSecondSchool();
+    try {
+      const username = "unlinked_" + Date.now();
+      const active = await prisma.user.create({
+        data: {
+          schoolId: second.school.id,
+          name: "Unlinked Student",
+          username,
+          email: emailFor(username),
+          passwordHash: hashPassword("active123"),
+          role: "STUDENT",
+        },
+      });
+      const login = await request(app).post("/api/auth/login").send({
+        email: active.email,
+        password: "active123",
+      });
+      expect(login.status).toBe(200);
+
+      const response = await request(app)
+        .get("/api/auth/me")
+        .set("Authorization", `Bearer ${login.body.data.token}`);
+      expect(response.status).toBe(403);
     } finally {
       await cleanupSecondSchool(second.school.id);
     }

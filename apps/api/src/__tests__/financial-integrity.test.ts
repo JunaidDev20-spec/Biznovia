@@ -2,11 +2,21 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import app from "../app.js";
 import prisma from "../lib/prisma.js";
-import { createSecondSchool, cleanupSecondSchool, emailFor } from "./helpers.js";
+import {
+  createSecondSchool,
+  cleanupSecondSchool,
+  createSchoolAdmin,
+  createAssignedProgram,
+  assignBusinessToProgram,
+  createRosterLinkedStudent,
+} from "./helpers.js";
 
 describe("financial integrity", () => {
   let secondSchoolId: string;
+  let adminToken: string;
   let teacherToken: string;
+  let assignedYearId: string;
+  let assignedProgramId: string;
   let studentToken: string;
   let cohortId: string;
   let teamId: string;
@@ -19,31 +29,40 @@ describe("financial integrity", () => {
     const second = await createSecondSchool();
     secondSchoolId = second.school.id;
 
+    const admin = await createSchoolAdmin(secondSchoolId, "fi-admin");
+    const adminLogin = await request(app).post("/api/auth/login").send({
+      email: admin.email,
+      password: admin.password,
+    });
+    adminToken = adminLogin.body.data.token;
+
+    const assigned = await createAssignedProgram(secondSchoolId, second.teacher.id, admin.id, "Integrity Program");
+    assignedYearId = assigned.academicYear.id;
+    assignedProgramId = assigned.program.id;
+
     const login = await request(app).post("/api/auth/login").send({
       email: second.teacher.email,
       password: "teacherB123",
     });
     teacherToken = login.body.data.token;
 
-    const cohort = await request(app).post("/api/cohorts").set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "fi-cohort-" + Math.random()).send({ name: "Integrity Cohort " + Date.now() });
+    const cohort = await request(app).post("/api/cohorts").set("Authorization", `Bearer ${adminToken}`).set("Idempotency-Key", "fi-cohort-" + Math.random()).send({ name: "Integrity Cohort " + Date.now() });
     cohortId = cohort.body.data.id;
 
-    const team = await request(app).post(`/api/cohorts/${cohortId}/teams`).set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "fi-team-" + Math.random()).send({ name: "Integrity Team" });
+    const team = await request(app).post(`/api/cohorts/${cohortId}/teams`).set("Authorization", `Bearer ${adminToken}`).set("Idempotency-Key", "fi-team-" + Math.random()).send({ name: "Integrity Team" });
     teamId = team.body.data.id;
 
-    const invitation = await request(app).post(`/api/cohorts/${cohortId}/invitations`).set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "fi-inv-" + Math.random()).send({ teamId, expiresInHours: 72 });
-
-    const registration = await request(app).post("/api/auth/register-student").set("Idempotency-Key", "fi-reg-" + Math.random()).send({
-      invitationToken: invitation.body.data.token,
-      name: "Integrity Student",
-      username: "integrity_" + Date.now(),
-      email: emailFor("integrity_" + Date.now()),
-      password: "integrity123",
-    });
-    studentToken = registration.body.data.token;
+    const student = await createRosterLinkedStudent(
+      secondSchoolId,
+      "Integrity Student",
+      "integrity_" + Date.now(),
+      { teamId, password: "integrity123" },
+    );
+    studentToken = student.token;
 
     const business = await request(app).post("/api/businesses").set("Authorization", `Bearer ${studentToken}`).set("Idempotency-Key", "fi-biz-" + Math.random()).send({ teamId, name: "Integrity Business" });
     businessId = business.body.data.id;
+    await assignBusinessToProgram(secondSchoolId, businessId, assignedYearId, assignedProgramId);
     await request(app).post(`/api/businesses/${businessId}/approve`).set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "fi-approve-" + Math.random()).send({});
 
     const product = await request(app).post(`/api/businesses/${businessId}/products`).set("Authorization", `Bearer ${studentToken}`).set("Idempotency-Key", "fi-product-" + Math.random()).send({ name: "Integrity Product", unit: "piece" });
@@ -202,7 +221,14 @@ describe("financial integrity", () => {
   it("concurrent approve and reject produce one status transition and one audit event", async () => {
     const secondTeam = await prisma.team.create({ data: { schoolId: secondSchoolId, cohortId, name: "Concurrent Review Team " + Date.now() } });
     const pending = await prisma.business.create({
-      data: { schoolId: secondSchoolId, teamId: secondTeam.id, name: "Concurrent Review Business", status: "PENDING" },
+      data: {
+        schoolId: secondSchoolId,
+        teamId: secondTeam.id,
+        name: "Concurrent Review Business",
+        status: "PENDING",
+        academicYearId: assignedYearId,
+        enterpriseProgramId: assignedProgramId,
+      },
     });
 
     const results = await Promise.all([

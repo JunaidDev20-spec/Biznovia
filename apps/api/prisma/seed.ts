@@ -30,6 +30,10 @@ const prisma = new PrismaClient();
 const DEMO = {
   schoolName: DEMO_SCHOOL.name,
   schoolSlug: DEMO_SCHOOL.slug,
+  academicYearName: "2026-2027",
+  academicYearStart: new Date("2026-04-01T00:00:00.000Z"),
+  academicYearEnd: new Date("2027-03-31T23:59:59.999Z"),
+  programName: "Young Entrepreneurs 2026",
   cohortName: "2026 Cohort",
   teamName: "Team Alpha",
   // Extra student account (beyond the three core demo logins).
@@ -66,8 +70,70 @@ async function main() {
     const user = await upsertDemoUser(school.id, account);
     created[account.role] = user;
   }
+  const admin = created["ADMIN"];
+  const teacher = created["TEACHER"];
   const student1 = created["STUDENT"];
   const student2 = await upsertDemoUser(school.id, { ...DEMO.student2 });
+
+  // Academic Year — reuse existing demo year if present; otherwise create as
+  // ACTIVE only if the school does not already have an active academic year
+  // (respects AcademicYear_one_active_per_school without overwriting existing data).
+  let academicYear = await prisma.academicYear.findUnique({
+    where: { schoolId_name: { schoolId: school.id, name: DEMO.academicYearName } },
+  });
+  if (!academicYear) {
+    const existingActiveYear = await prisma.academicYear.findFirst({
+      where: { schoolId: school.id, status: "ACTIVE" },
+      select: { id: true },
+    });
+    academicYear = await prisma.academicYear.create({
+      data: {
+        schoolId: school.id,
+        name: DEMO.academicYearName,
+        startDate: DEMO.academicYearStart,
+        endDate: DEMO.academicYearEnd,
+        status: existingActiveYear ? "UPCOMING" : "ACTIVE",
+      },
+    });
+  }
+
+  // Enterprise Program
+  const program = await prisma.enterpriseProgram.upsert({
+    where: {
+      schoolId_academicYearId_name: {
+        schoolId: school.id,
+        academicYearId: academicYear.id,
+        name: DEMO.programName,
+      },
+    },
+    update: {},
+    create: {
+      schoolId: school.id,
+      academicYearId: academicYear.id,
+      name: DEMO.programName,
+      description: "Demo enterprise program for supervised student ventures.",
+      startDate: DEMO.academicYearStart,
+      endDate: DEMO.academicYearEnd,
+      status: "ACTIVE",
+    },
+  });
+
+  // Assign demo teacher (Ms. Patel) to the demo enterprise program
+  await prisma.teacherProgramAssignment.upsert({
+    where: {
+      programId_teacherId: {
+        programId: program.id,
+        teacherId: teacher.id,
+      },
+    },
+    update: {},
+    create: {
+      schoolId: school.id,
+      programId: program.id,
+      teacherId: teacher.id,
+      assignedById: admin.id,
+    },
+  });
 
   // Cohort
   const cohort = await prisma.cohort.upsert({
@@ -104,6 +170,8 @@ async function main() {
     console.log("%-10s : %s / %s", account.role, account.email, account.password);
   }
   console.log("Student 2   : %s / %s", DEMO.student2.email, DEMO.student2.password);
+  console.log("Academic Yr : %s (%s)", academicYear.name, academicYear.status);
+  console.log("Program     : %s (assigned to %s)", program.name, DEMO_ACCOUNTS.find((a) => a.role === "TEACHER")?.name ?? "teacher");
   console.log("Cohort      : %s", cohort.name);
   console.log("Team        : %s", team.name);
   console.log("=".repeat(60));

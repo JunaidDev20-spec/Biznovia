@@ -187,11 +187,16 @@ interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   helper?: string;
 }
 
-export function Input({ label, error, helper, className = "", ...props }: InputProps) {
+export function Input({ label, error, helper, className = "", id, ...props }: InputProps) {
   return (
     <div className="w-full">
-      {label && <label className="block text-[11px] font-medium uppercase tracking-wider text-text-muted mb-1.5">{label}</label>}
+      {label && (
+        <label htmlFor={id} className="block text-[11px] font-medium uppercase tracking-wider text-text-muted mb-1.5">
+          {label}
+        </label>
+      )}
       <input
+        id={id}
         className={cn(
           "w-full rounded-lg border px-3 text-sm outline-none transition-all duration-150",
           "bg-surface text-text-primary placeholder:text-text-muted h-10",
@@ -575,7 +580,7 @@ interface ErrorBannerProps {
 
 export function ErrorBanner({ message, action, className = "" }: ErrorBannerProps) {
   return (
-    <div className={cn("rounded-lg bg-danger-50 border border-danger-200 px-4 py-3 text-sm text-danger-700 flex items-center justify-between gap-4", className)}>
+    <div role="alert" className={cn("rounded-lg bg-danger-50 border border-danger-200 px-4 py-3 text-sm text-danger-700 flex items-center justify-between gap-4", className)}>
       <span>{message}</span>
       {action}
     </div>

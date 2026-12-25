@@ -3,6 +3,7 @@ import { notFound, forbidden, conflict, badRequest } from "../lib/errors.js";
 import type { Prisma } from "@prisma/client";
 import { writeAuditTx } from "./audit.js";
 import { acquireBusinessLock } from "./business-lock.js";
+import { assertTeacherBusinessAccess } from "./authorization.js";
 
 const MAX_INT32 = 2_147_483_647;
 
@@ -24,6 +25,9 @@ async function verifySaleAccess(
       throw forbidden("Business is suspended; new sales are not allowed");
     }
     if (business.status !== "APPROVED") throw forbidden("Business must be approved to record sales");
+  }
+  if (role === "TEACHER") {
+    await assertTeacherBusinessAccess(tx, schoolId, role, userId, businessId);
   }
   if (role === "STUDENT" && business.team.members.length === 0) {
     throw forbidden("You are not a member of this business's team");
@@ -225,6 +229,9 @@ export async function getSale(schoolId: string, saleId: string, role: string, us
     },
   });
   if (!sale) throw notFound("Sale not found");
+  if (role === "TEACHER") {
+    await assertTeacherBusinessAccess(prisma, schoolId, role, userId, sale.businessId);
+  }
   if (role === "STUDENT" && sale.business.team.members.length === 0) throw forbidden("You do not have access to this sale");
   return sale;
 }
@@ -255,6 +262,9 @@ export async function reverseSaleTx(
     include: { items: true, business: { include: { team: { include: { members: { where: { userId } } } } } } },
   });
   if (!sale) throw notFound("Sale not found");
+  if (options.actorRole === "TEACHER") {
+    await assertTeacherBusinessAccess(tx, schoolId, options.actorRole, userId, sale.businessId);
+  }
   if (sale.status !== "COMPLETED") throw conflict("Sale has already been reversed");
 
   if (sale.business.status === "SUSPENDED" && !options.allowSuspended) {

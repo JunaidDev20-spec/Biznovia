@@ -2,69 +2,39 @@ import prisma from "../lib/prisma.js";
 import { notFound, forbidden, conflict, badRequest } from "../lib/errors.js";
 import { writeAuditTx } from "./audit.js";
 import { acquireBusinessLock } from "./business-lock.js";
+import {
+  assertTeacherBusinessAccess,
+  getTeacherAssignedProgramIds as getAssignedProgramIds,
+  teacherBusinessWhere,
+  type DbClient,
+} from "./authorization.js";
 import type { Prisma } from "@prisma/client";
 
 /**
- * Program ids a teacher is assigned to.  Empty for unassigned teachers.
+ * Program ids a teacher is assigned to. Empty for unassigned teachers.
  */
 export async function getTeacherAssignedProgramIds(
   schoolId: string,
   teacherId: string,
+  db: DbClient = prisma,
 ): Promise<string[]> {
-  const assignments = await prisma.teacherProgramAssignment.findMany({
-    where: { schoolId, teacherId },
-    select: { programId: true },
-  });
-  return assignments.map((a) => a.programId);
+  return getAssignedProgramIds(db, schoolId, teacherId);
 }
 
 /**
- * Verify a teacher may act on a business.  Admins are school-wide and skip
- * this check.  Teachers with no program assignments retain school-wide access
- * (backward compatibility).  Teachers with assigned programs are scoped to
- * businesses tied to those programs (directly via enterpriseProgramId, or via
- * a team member who is actively enrolled in an assigned program).
+ * Verify a teacher may act on a business within their school.
+ * Strict default-deny: unassigned teachers are always rejected.
+ * Checks business existence within `schoolId` first (404 before 403).
+ * ADMIN retains school-wide access without program assignments.
  */
 export async function assertTeacherBusinessScope(
   schoolId: string,
   role: string,
   teacherId: string,
   businessId: string,
+  db: DbClient = prisma,
 ): Promise<void> {
-  if (role === "ADMIN") return;
-  const programIds = await getTeacherAssignedProgramIds(schoolId, teacherId);
-  // Teachers without any program assignment retain school-wide access to
-  // preserve existing workflows.  Scoping applies only when assignments exist.
-  if (programIds.length === 0) return;
-  const business = await prisma.business.findFirst({
-    where: {
-      id_schoolId: { id: businessId, schoolId },
-      OR: [
-        { enterpriseProgramId: { in: programIds } },
-        {
-          team: {
-            members: {
-              some: {
-                user: {
-                  programEnrollments: {
-                    some: {
-                      schoolId,
-                      programId: { in: programIds },
-                      status: "ACTIVE",
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      ],
-    },
-    select: { id: true },
-  });
-  if (!business) {
-    throw forbidden("You do not have access to this business");
-  }
+  return assertTeacherBusinessAccess(db, schoolId, role, teacherId, businessId);
 }
 
 /**
@@ -223,43 +193,10 @@ export async function getBusinesses(schoolId: string, role: string, userId: stri
   }
 
   if (role === "TEACHER") {
-    const programIds = await getTeacherAssignedProgramIds(schoolId, userId);
-    // Teachers without program assignments see all school businesses
-    // (backward compatibility).  Scoping applies only when assignments exist.
-    if (programIds.length === 0) {
-      return prisma.business.findMany({
-        where: { schoolId },
-        include: {
-          team: { select: { name: true, cohort: { select: { name: true } } } },
-          statusEvents: { orderBy: { createdAt: "desc" }, take: 1 },
-        },
-        orderBy: { createdAt: "desc" },
-      });
-    }
+    const programIds = await getAssignedProgramIds(prisma, schoolId, userId);
+    if (programIds.length === 0) return [];
     return prisma.business.findMany({
-      where: {
-        schoolId,
-        OR: [
-          { enterpriseProgramId: { in: programIds } },
-          {
-            team: {
-              members: {
-                some: {
-                  user: {
-                    programEnrollments: {
-                      some: {
-                        schoolId,
-                        programId: { in: programIds },
-                        status: "ACTIVE",
-                      },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        ],
-      },
+      where: teacherBusinessWhere(schoolId, programIds),
       include: {
         team: { select: { name: true, cohort: { select: { name: true } } } },
         statusEvents: { orderBy: { createdAt: "desc" }, take: 1 },
@@ -319,33 +256,16 @@ export async function getPendingBusinesses(
   role: string,
   userId: string,
 ) {
-  const where: Record<string, unknown> = { schoolId, status: "PENDING" };
+  let where: Prisma.BusinessWhereInput = { schoolId, status: "PENDING" };
   if (role === "TEACHER") {
-    const programIds = await getTeacherAssignedProgramIds(schoolId, userId);
-    // Teachers without program assignments see all pending school businesses
-    // (backward compatibility).  Scoping applies only when assignments exist.
-    if (programIds.length > 0) {
-      where["OR"] = [
-        { enterpriseProgramId: { in: programIds } },
-        {
-          team: {
-            members: {
-              some: {
-                user: {
-                  programEnrollments: {
-                    some: {
-                      schoolId,
-                      programId: { in: programIds },
-                      status: "ACTIVE",
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      ];
-    }
+    const programIds = await getAssignedProgramIds(prisma, schoolId, userId);
+    if (programIds.length === 0) return [];
+    where = {
+      AND: [
+        { schoolId, status: "PENDING" },
+        teacherBusinessWhere(schoolId, programIds),
+      ],
+    };
   }
   return prisma.business.findMany({
     where,
@@ -377,7 +297,7 @@ export async function approveBusinessTx(
   teacherId: string,
   note?: string,
 ) {
-  await assertTeacherBusinessScope(schoolId, role, teacherId, businessId);
+  await assertTeacherBusinessAccess(tx, schoolId, role, teacherId, businessId);
 
   const claimed = await tx.business.updateMany({
     where: { id: businessId, schoolId, status: "PENDING" },
@@ -445,7 +365,7 @@ export async function rejectBusinessTx(
   teacherId: string,
   note?: string,
 ) {
-  await assertTeacherBusinessScope(schoolId, role, teacherId, businessId);
+  await assertTeacherBusinessAccess(tx, schoolId, role, teacherId, businessId);
 
   const claimed = await tx.business.updateMany({
     where: { id: businessId, schoolId, status: "PENDING" },
@@ -525,7 +445,7 @@ export async function suspendBusinessTx(
   });
   if (!teacher) throw forbidden("Only authorized teachers or administrators may suspend businesses");
 
-  await assertTeacherBusinessScope(schoolId, role, teacherId, businessId);
+  await assertTeacherBusinessAccess(tx, schoolId, role, teacherId, businessId);
 
   const business = await tx.business.findUnique({
     where: { id_schoolId: { id: businessId, schoolId } },
