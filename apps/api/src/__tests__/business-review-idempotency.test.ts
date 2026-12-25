@@ -2,7 +2,14 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import app from "../app.js";
 import prisma from "../lib/prisma.js";
-import { createSecondSchool, cleanupSecondSchool, emailFor } from "./helpers.js";
+import {
+  createSecondSchool,
+  cleanupSecondSchool,
+  createSchoolAdmin,
+  createAssignedProgram,
+  assignBusinessToProgram,
+  createRosterLinkedStudent,
+} from "./helpers.js";
 
 interface PendingScenario {
   businessId: string;
@@ -10,8 +17,11 @@ interface PendingScenario {
 }
 
 let secondSchoolId: string;
+let adminToken: string;
 let teacherToken: string;
 let cohortId: string;
+let assignedYearId: string;
+let assignedProgramId: string;
 
 function key(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -26,30 +36,24 @@ async function post(path: string, token: string, body: object | string | undefin
 }
 
 async function createPendingBusiness(label: string): Promise<PendingScenario> {
-  const teamRes = await post(`/api/cohorts/${cohortId}/teams`, teacherToken, { name: `${label} Team ${Date.now()}` }, "team");
+  const teamRes = await post(`/api/cohorts/${cohortId}/teams`, adminToken, { name: `${label} Team ${Date.now()}` }, "team");
   expect(teamRes.status).toBe(201);
   const teamId = teamRes.body.data.id as string;
 
-  const invRes = await post(`/api/cohorts/${cohortId}/invitations`, teacherToken, { teamId, expiresInHours: 72 }, "inv");
-  expect(invRes.status).toBe(201);
-
-  const regRes = await request(app)
-    .post("/api/auth/register-student")
-    .set("Idempotency-Key", key("reg"))
-    .send({
-      invitationToken: invRes.body.data.token,
-      name: `${label} Student`,
-      username: `${label.replace(/[^a-z0-9]/gi, "").toLowerCase()}${Date.now()}${Math.random().toString(36).slice(2, 6)}`,
-      email: emailFor(`${label.replace(/[^a-z0-9]/gi, "").toLowerCase()}${Date.now()}${Math.random().toString(36).slice(2, 6)}`),
-      password: "review123",
-    });
-  expect(regRes.status).toBe(201);
-  const studentToken = regRes.body.data.token as string;
+  const username = `${label.replace(/[^a-z0-9]/gi, "").toLowerCase()}${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
+  const student = await createRosterLinkedStudent(
+    secondSchoolId,
+    `${label} Student`,
+    username,
+    { teamId, password: "review123" },
+  );
+  const studentToken = student.token;
 
   const bizRes = await post("/api/businesses", studentToken, { teamId, name: `${label} Business ${Date.now()}` }, "biz");
   expect(bizRes.status).toBe(201);
   const businessId = bizRes.body.data.id as string;
   expect(bizRes.body.data.status).toBe("PENDING");
+  await assignBusinessToProgram(secondSchoolId, businessId, assignedYearId, assignedProgramId);
 
   return { businessId, studentToken };
 }
@@ -58,6 +62,18 @@ beforeAll(async () => {
   const second = await createSecondSchool();
   secondSchoolId = second.school.id;
 
+  const admin = await createSchoolAdmin(secondSchoolId, "review-admin");
+  const adminLogin = await request(app).post("/api/auth/login").send({
+    email: admin.email,
+    password: admin.password,
+  });
+  expect(adminLogin.status).toBe(200);
+  adminToken = adminLogin.body.data.token;
+
+  const assigned = await createAssignedProgram(secondSchoolId, second.teacher.id, admin.id, "Review Program");
+  assignedYearId = assigned.academicYear.id;
+  assignedProgramId = assigned.program.id;
+
   const login = await request(app).post("/api/auth/login").send({
     email: second.teacher.email,
     password: "teacherB123",
@@ -65,7 +81,7 @@ beforeAll(async () => {
   expect(login.status).toBe(200);
   teacherToken = login.body.data.token;
 
-  const cohort = await post("/api/cohorts", teacherToken, { name: `Business Review Cohort ${Date.now()}` }, "cohort");
+  const cohort = await post("/api/cohorts", adminToken, { name: `Business Review Cohort ${Date.now()}` }, "cohort");
   expect(cohort.status).toBe(201);
   cohortId = cohort.body.data.id;
 });

@@ -76,6 +76,19 @@ describe("Institutional readiness remediation", () => {
     return res.body.data.token;
   }
 
+  async function createRosterStudent(label: string) {
+    const response = await request(app)
+      .post("/api/admin/students")
+      .set("Authorization", `Bearer ${get("adminToken")}`)
+      .send({
+        studentCode: `REM-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        fullName: `Remediation ${label}`,
+        classGrade: "10",
+      });
+    expect(response.status).toBe(201);
+    return response.body.data.id as string;
+  }
+
   async function createUser(role: string, suffix: string) {
     const username = `rem-${role}-${suffix}-${Date.now()}`;
     const user = await prisma.user.create({
@@ -89,8 +102,31 @@ describe("Institutional readiness remediation", () => {
       },
       select: { id: true, username: true, email: true },
     });
+    if (role === "STUDENT") {
+      const studentCode = `REM-${username}`;
+      await prisma.institutionStudent.create({
+        data: {
+          schoolId: get("schoolId"),
+          studentCode,
+          studentCodeKey: studentCode.toLowerCase(),
+          fullName: `Rem ${role} ${suffix}`,
+          classGrade: "Test",
+          userId: user.id,
+        },
+      });
+    }
     const token = await login(emailFor(username), "pass123");
     return { user, token };
+  }
+
+  async function deleteTestStudents(userIds: string[]) {
+    await prisma.auditLog.deleteMany({
+      where: { schoolId: get("schoolId"), actorId: { in: userIds } },
+    });
+    await prisma.institutionStudent.deleteMany({
+      where: { schoolId: get("schoolId"), userId: { in: userIds } },
+    });
+    await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   }
 
   beforeAll(async () => {
@@ -138,14 +174,14 @@ describe("Institutional readiness remediation", () => {
 
     const cohortRes = await request(app)
       .post("/api/cohorts")
-      .set("Authorization", `Bearer ${get("teacherToken")}`)
+      .set("Authorization", `Bearer ${get("adminToken")}`)
       .send({ name: "Rem Cohort" });
     expect(cohortRes.status).toBe(201);
     s.cohortId = cohortRes.body.data.id;
 
     const teamRes = await request(app)
       .post(`/api/cohorts/${get("cohortId")}/teams`)
-      .set("Authorization", `Bearer ${get("teacherToken")}`)
+      .set("Authorization", `Bearer ${get("adminToken")}`)
       .send({ name: "Rem Team" });
     expect(teamRes.status).toBe(201);
     s.teamId = teamRes.body.data.id;
@@ -174,6 +210,7 @@ describe("Institutional readiness remediation", () => {
     await prisma.academicYear.deleteMany({ where: { schoolId: sid } });
     await prisma.studentInvitation.deleteMany({ where: { schoolId: sid } });
     await prisma.teamMember.deleteMany({ where: { schoolId: sid } });
+    await prisma.institutionStudent.deleteMany({ where: { schoolId: sid } });
     await prisma.team.deleteMany({ where: { schoolId: sid } });
     await prisma.cohort.deleteMany({ where: { schoolId: sid } });
     await prisma.user.deleteMany({ where: { schoolId: sid } });
@@ -188,7 +225,7 @@ describe("Institutional readiness remediation", () => {
 
       await request(app)
         .post(`/api/teams/${get("teamId")}/members`)
-        .set("Authorization", `Bearer ${get("teacherToken")}`)
+        .set("Authorization", `Bearer ${get("adminToken")}`)
         .send({ userId: s.studentId });
 
       await prisma.programEnrollment.create({
@@ -251,7 +288,7 @@ describe("Institutional readiness remediation", () => {
 
       await request(app)
         .post(`/api/teams/${get("teamId")}/members`)
-        .set("Authorization", `Bearer ${get("teacherToken")}`)
+        .set("Authorization", `Bearer ${get("adminToken")}`)
         .send({ userId: student1.id });
 
       await prisma.programEnrollment.create({
@@ -305,7 +342,7 @@ describe("Institutional readiness remediation", () => {
 
       await request(app)
         .post(`/api/teams/${get("teamId")}/members`)
-        .set("Authorization", `Bearer ${get("teacherToken")}`)
+        .set("Authorization", `Bearer ${get("adminToken")}`)
         .send({ userId: student2.id });
 
       await prisma.programEnrollment.create({
@@ -354,7 +391,7 @@ describe("Institutional readiness remediation", () => {
       await prisma.guardianConsent.deleteMany({ where: { schoolId: get("schoolId"), studentId: { in: [student1.id, student2.id] } } });
       await prisma.teamMember.deleteMany({ where: { schoolId: get("schoolId"), userId: { in: [student1.id, student2.id] } } });
       await prisma.programEnrollment.deleteMany({ where: { schoolId: get("schoolId"), studentId: { in: [student1.id, student2.id] } } });
-      await prisma.user.deleteMany({ where: { id: { in: [student1.id, student2.id] } } });
+      await deleteTestStudents([student1.id, student2.id]);
     });
   });
 
@@ -424,7 +461,7 @@ describe("Institutional readiness remediation", () => {
       await prisma.guardianConsentEvent.deleteMany({ where: { schoolId: get("schoolId") } });
       await prisma.guardianConsent.deleteMany({ where: { schoolId: get("schoolId"), studentId } });
       await prisma.programEnrollment.deleteMany({ where: { schoolId: get("schoolId"), studentId } });
-      await prisma.user.delete({ where: { id: studentId } });
+      await deleteTestStudents([studentId]);
     });
   });
 
@@ -442,20 +479,22 @@ describe("Institutional readiness remediation", () => {
         .set("Authorization", `Bearer ${get("adminToken")}`)
         .send({ status: "ACTIVE" });
 
+      const institutionStudentId = await createRosterStudent("unassigned");
       const invite = await request(app)
         .post(`/api/programs/${otherProgramId}/invitations`)
         .set("Authorization", `Bearer ${get("teacherToken")}`)
-        .send({ cohortId: get("cohortId"), teamId: get("teamId"), expiresInHours: 72 });
+        .send({ institutionStudentId, cohortId: get("cohortId"), teamId: get("teamId"), expiresInHours: 72 });
       expect(invite.status).toBe(403);
 
       await prisma.enterpriseProgram.delete({ where: { id: otherProgramId, schoolId: get("schoolId") } });
     });
 
     it("teacher can create invitation for assigned program", async () => {
+      const institutionStudentId = await createRosterStudent("assigned");
       const invite = await request(app)
         .post(`/api/programs/${get("programId")}/invitations`)
         .set("Authorization", `Bearer ${get("teacherToken")}`)
-        .send({ cohortId: get("cohortId"), teamId: get("teamId"), expiresInHours: 72 });
+        .send({ institutionStudentId, cohortId: get("cohortId"), teamId: get("teamId"), expiresInHours: 72 });
       expect(invite.status).toBe(201);
       expect(invite.body.data.invitation.cohortId).toBe(get("cohortId"));
       expect(invite.body.data.invitation.teamId).toBe(get("teamId"));
@@ -465,22 +504,23 @@ describe("Institutional readiness remediation", () => {
     it("invitation rejects team from another cohort", async () => {
       const cohort2 = await request(app)
         .post("/api/cohorts")
-        .set("Authorization", `Bearer ${get("teacherToken")}`)
+        .set("Authorization", `Bearer ${get("adminToken")}`)
         .send({ name: "Rem Cohort 2" });
       expect(cohort2.status).toBe(201);
       const cohort2Id = cohort2.body.data.id;
 
       const team2 = await request(app)
         .post(`/api/cohorts/${cohort2Id}/teams`)
-        .set("Authorization", `Bearer ${get("teacherToken")}`)
+        .set("Authorization", `Bearer ${get("adminToken")}`)
         .send({ name: "Rem Team 2" });
       expect(team2.status).toBe(201);
       const team2Id = team2.body.data.id;
 
+      const institutionStudentId = await createRosterStudent("invalid-team");
       const invite = await request(app)
         .post(`/api/programs/${get("programId")}/invitations`)
         .set("Authorization", `Bearer ${get("teacherToken")}`)
-        .send({ cohortId: get("cohortId"), teamId: team2Id, expiresInHours: 72 });
+        .send({ institutionStudentId, cohortId: get("cohortId"), teamId: team2Id, expiresInHours: 72 });
       expect(invite.status).toBe(400);
 
       await prisma.teamMember.deleteMany({ where: { schoolId: get("schoolId"), teamId: team2Id } });
@@ -489,17 +529,17 @@ describe("Institutional readiness remediation", () => {
     });
 
     it("student registers via valid invitation with cohort/team context", async () => {
+      const institutionStudentId = await createRosterStudent("activation");
       const invite = await request(app)
         .post(`/api/programs/${get("programId")}/invitations`)
         .set("Authorization", `Bearer ${get("teacherToken")}`)
-        .send({ cohortId: get("cohortId"), teamId: get("teamId"), expiresInHours: 72 });
+        .send({ institutionStudentId, cohortId: get("cohortId"), teamId: get("teamId"), expiresInHours: 72 });
       expect(invite.status).toBe(201);
       const token = invite.body.data.token;
 
       const username = "reg_student_" + Date.now();
-      const register = await request(app).post("/api/auth/register-student").send({
+      const register = await request(app).post("/api/auth/activate-student").send({
         invitationToken: token,
-        name: "Registration Student",
         username,
         email: emailFor(username),
         password: "student123",
@@ -519,25 +559,22 @@ describe("Institutional readiness remediation", () => {
       });
       expect(membership).not.toBeNull();
 
-      await prisma.teamMember.delete({ where: { id: membership!.id } });
-      await prisma.programEnrollment.delete({ where: { id: enrollment!.id } });
-      await prisma.user.delete({ where: { id: register.body.data.user.id } });
     });
 
     it("expired token is rejected", async () => {
+      const institutionStudentId = await createRosterStudent("expired");
       const invite = await request(app)
         .post(`/api/programs/${get("programId")}/invitations`)
         .set("Authorization", `Bearer ${get("teacherToken")}`)
-        .send({ cohortId: get("cohortId"), expiresInHours: 72 });
+        .send({ institutionStudentId, cohortId: get("cohortId"), expiresInHours: 72 });
       expect(invite.status).toBe(201);
       await prisma.programInvitation.update({
         where: { id: invite.body.data.invitation.id },
         data: { expiresAt: new Date(Date.now() - 1000) },
       });
 
-      const register = await request(app).post("/api/auth/register-student").send({
+      const register = await request(app).post("/api/auth/activate-student").send({
         invitationToken: invite.body.data.token,
-        name: "Expired Student",
         username: "expired_" + Date.now(),
         email: emailFor("expired_" + Date.now()),
         password: "student123",
@@ -546,41 +583,36 @@ describe("Institutional readiness remediation", () => {
     });
 
     it("already-redeemed token is rejected", async () => {
+      const institutionStudentId = await createRosterStudent("redeemed");
       const invite = await request(app)
         .post(`/api/programs/${get("programId")}/invitations`)
         .set("Authorization", `Bearer ${get("teacherToken")}`)
-        .send({ cohortId: get("cohortId"), teamId: get("teamId"), expiresInHours: 72 });
+        .send({ institutionStudentId, cohortId: get("cohortId"), teamId: get("teamId"), expiresInHours: 72 });
       expect(invite.status).toBe(201);
       const token = invite.body.data.token;
 
       const username = "redeemed_" + Date.now();
-      const register1 = await request(app).post("/api/auth/register-student").send({
+      const register1 = await request(app).post("/api/auth/activate-student").send({
         invitationToken: token,
-        name: "Redeemed Student",
         username,
         email: emailFor(username),
         password: "student123",
       });
       expect(register1.status).toBe(201);
 
-      const register2 = await request(app).post("/api/auth/register-student").send({
+      const register2 = await request(app).post("/api/auth/activate-student").send({
         invitationToken: token,
-        name: "Redeemed Student 2",
         username: "redeemed2_" + Date.now(),
         email: emailFor("redeemed2_" + Date.now()),
         password: "student123",
       });
       expect(register2.status).toBe(409);
 
-      await prisma.programEnrollment.deleteMany({ where: { schoolId: get("schoolId"), studentId: register1.body.data.user.id } });
-      await prisma.teamMember.deleteMany({ where: { schoolId: get("schoolId"), userId: register1.body.data.user.id } });
-      await prisma.user.delete({ where: { id: register1.body.data.user.id } });
     });
 
     it("invalid token is rejected", async () => {
-      const register = await request(app).post("/api/auth/register-student").send({
+      const register = await request(app).post("/api/auth/activate-student").send({
         invitationToken: "invalidtoken123",
-        name: "Invalid Student",
         username: "invalid_" + Date.now(),
         email: emailFor("invalid_" + Date.now()),
         password: "student123",
@@ -622,14 +654,14 @@ describe("Institutional readiness remediation", () => {
       // Create dedicated cohort and team for this test
       const cohortRes = await request(app)
         .post("/api/cohorts")
-        .set("Authorization", `Bearer ${get("teacherToken")}`)
+        .set("Authorization", `Bearer ${get("adminToken")}`)
         .send({ name: "Reg Cohort" });
       expect(cohortRes.status).toBe(201);
       const cohortId = cohortRes.body.data.id;
 
       const teamRes = await request(app)
         .post(`/api/cohorts/${cohortId}/teams`)
-        .set("Authorization", `Bearer ${get("teacherToken")}`)
+        .set("Authorization", `Bearer ${get("adminToken")}`)
         .send({ name: "Reg Team" });
       expect(teamRes.status).toBe(201);
       const teamId = teamRes.body.data.id;
@@ -638,7 +670,7 @@ describe("Institutional readiness remediation", () => {
 
       await request(app)
         .post(`/api/teams/${teamId}/members`)
-        .set("Authorization", `Bearer ${get("teacherToken")}`)
+        .set("Authorization", `Bearer ${get("adminToken")}`)
         .send({ userId: student.id });
 
       await prisma.programEnrollment.create({
@@ -694,43 +726,38 @@ describe("Institutional readiness remediation", () => {
       const linkedPlan = await prisma.businessPlan.findUnique({ where: { id: plan.body.data.id } });
       expect(linkedPlan?.businessId).toBe(business.body.data.id);
 
-      // Cleanup (best-effort; failures here do not invalidate test assertions)
-      try {
-        await prisma.product.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.inventoryMovement.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.inventoryBalance.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.saleItem.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.sale.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.expense.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.businessStatusEvent.deleteMany({ where: { schoolId: get("schoolId") } });
-        if (business.body.data?.id) {
-          await prisma.business.delete({ where: { id: business.body.data.id, schoolId: get("schoolId") } });
-        }
-        await prisma.guardianConsentEvent.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.guardianConsent.deleteMany({ where: { schoolId: get("schoolId"), studentId: student.id } });
-        await prisma.businessPlan.delete({ where: { id: plan.body.data.id } });
-        await prisma.teamMember.deleteMany({ where: { schoolId: get("schoolId"), userId: student.id } });
-        await prisma.team.delete({ where: { id: teamId, schoolId: get("schoolId") } });
-        await prisma.cohort.delete({ where: { id: cohortId, schoolId: get("schoolId") } });
-        await prisma.programEnrollment.deleteMany({ where: { schoolId: get("schoolId"), studentId: student.id } });
-        await prisma.user.delete({ where: { id: student.id } });
-      } catch {
-        // Cleanup errors are non-fatal
+      await prisma.product.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.inventoryMovement.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.inventoryBalance.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.saleItem.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.sale.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.expense.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.businessStatusEvent.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.businessPlan.delete({ where: { id: plan.body.data.id } });
+      if (business.body.data?.id) {
+        await prisma.business.delete({ where: { id: business.body.data.id, schoolId: get("schoolId") } });
       }
+      await prisma.guardianConsentEvent.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.guardianConsent.deleteMany({ where: { schoolId: get("schoolId"), studentId: student.id } });
+      await prisma.teamMember.deleteMany({ where: { schoolId: get("schoolId"), userId: student.id } });
+      await prisma.team.delete({ where: { id: teamId, schoolId: get("schoolId") } });
+      await prisma.cohort.delete({ where: { id: cohortId, schoolId: get("schoolId") } });
+      await prisma.programEnrollment.deleteMany({ where: { schoolId: get("schoolId"), studentId: student.id } });
+      await deleteTestStudents([student.id]);
     });
 
     it("reusing an already linked plan is rejected", async () => {
       // Create dedicated cohort and team for this test
       const cohortRes = await request(app)
         .post("/api/cohorts")
-        .set("Authorization", `Bearer ${get("teacherToken")}`)
+        .set("Authorization", `Bearer ${get("adminToken")}`)
         .send({ name: "Reuse Cohort" });
       expect(cohortRes.status).toBe(201);
       const cohortId = cohortRes.body.data.id;
 
       const teamRes = await request(app)
         .post(`/api/cohorts/${cohortId}/teams`)
-        .set("Authorization", `Bearer ${get("teacherToken")}`)
+        .set("Authorization", `Bearer ${get("adminToken")}`)
         .send({ name: "Reuse Team" });
       expect(teamRes.status).toBe(201);
       const teamId = teamRes.body.data.id;
@@ -739,7 +766,7 @@ describe("Institutional readiness remediation", () => {
 
       await request(app)
         .post(`/api/teams/${teamId}/members`)
-        .set("Authorization", `Bearer ${get("teacherToken")}`)
+        .set("Authorization", `Bearer ${get("adminToken")}`)
         .send({ userId: student.id });
 
       await prisma.programEnrollment.create({
@@ -797,27 +824,22 @@ describe("Institutional readiness remediation", () => {
         .send({ teamId, name: "Reuse Biz 2", description: "Test", businessPlanId: plan.body.data.id });
       expect(business2.status).toBe(409);
 
-      // Cleanup (best-effort)
-      try {
-        await prisma.product.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.inventoryMovement.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.inventoryBalance.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.saleItem.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.sale.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.expense.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.businessStatusEvent.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.business.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.guardianConsentEvent.deleteMany({ where: { schoolId: get("schoolId") } });
-        await prisma.guardianConsent.deleteMany({ where: { schoolId: get("schoolId"), studentId: student.id } });
-        await prisma.businessPlan.delete({ where: { id: plan.body.data.id } });
-        await prisma.teamMember.deleteMany({ where: { schoolId: get("schoolId"), userId: student.id } });
-        await prisma.team.delete({ where: { id: teamId, schoolId: get("schoolId") } });
-        await prisma.cohort.delete({ where: { id: cohortId, schoolId: get("schoolId") } });
-        await prisma.programEnrollment.deleteMany({ where: { schoolId: get("schoolId"), studentId: student.id } });
-        await prisma.user.delete({ where: { id: student.id } });
-      } catch {
-        // Cleanup errors are non-fatal
-      }
+      await prisma.product.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.inventoryMovement.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.inventoryBalance.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.saleItem.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.sale.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.expense.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.businessStatusEvent.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.businessPlan.delete({ where: { id: plan.body.data.id } });
+      await prisma.business.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.guardianConsentEvent.deleteMany({ where: { schoolId: get("schoolId") } });
+      await prisma.guardianConsent.deleteMany({ where: { schoolId: get("schoolId"), studentId: student.id } });
+      await prisma.teamMember.deleteMany({ where: { schoolId: get("schoolId"), userId: student.id } });
+      await prisma.team.delete({ where: { id: teamId, schoolId: get("schoolId") } });
+      await prisma.cohort.delete({ where: { id: cohortId, schoolId: get("schoolId") } });
+      await prisma.programEnrollment.deleteMany({ where: { schoolId: get("schoolId"), studentId: student.id } });
+      await deleteTestStudents([student.id]);
     });
   });
   describe("D1: Academic year update validation", () => {
@@ -900,7 +922,7 @@ describe("Institutional readiness remediation", () => {
       await prisma.businessPlan.delete({ where: { id: plan.body.data.id } });
       await prisma.programEnrollment.deleteMany({ where: { schoolId: get("schoolId"), studentId: student.id } });
       await prisma.auditLog.deleteMany({ where: { schoolId: get("schoolId"), actorId: student.id } });
-      await prisma.user.delete({ where: { id: student.id } });
+      await deleteTestStudents([student.id]);
       await prisma.enterpriseProgram.delete({ where: { id: progBId, schoolId: get("schoolId") } });
     });
 

@@ -21,8 +21,6 @@ interface Program {
 interface Person { id: string; name: string; username: string }
 interface Assignment { id: string; teacher: Person }
 interface Enrollment { id: string; status: string; student: Person; enrolledAt: string; withdrawnAt: string | null }
-interface Cohort { id: string; name: string }
-interface Team { id: string; name: string; cohortId: string }
 
 export default function ProgramDetail() {
   const { id = "" } = useParams();
@@ -31,15 +29,10 @@ export default function ProgramDetail() {
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
   const [teachers, setTeachers] = useState<Person[]>([]);
   const [students, setStudents] = useState<Person[]>([]);
-  const [cohorts, setCohorts] = useState<Cohort[]>([]);
-  const [teams, setTeams] = useState<Team[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [teacherId, setTeacherId] = useState("");
   const [studentId, setStudentId] = useState("");
-  const [cohortId, setCohortId] = useState("");
-  const [teamId, setTeamId] = useState("");
-  const [inviteToken, setInviteToken] = useState("");
 
   const load = useCallback(() => {
     if (!id) return;
@@ -49,29 +42,15 @@ export default function ProgramDetail() {
       api.get<Enrollment[]>(`/api/admin/programs/${id}/enrollments`),
       api.get<Person[]>(`/api/admin/programs/${id}/teachers`),
       api.get<Person[]>(`/api/admin/programs/${id}/students`),
-      api.get<Cohort[]>("/api/cohorts"),
     ])
-      .then(([p, a, e, t, s, c]) => {
-        setProgram(p); setAssignments(a); setEnrollments(e); setTeachers(t); setStudents(s); setCohorts(c);
-        if (c.length > 0) {
-          setCohortId(c[0].id);
-          api.get<Team[]>(`/api/cohorts/${c[0].id}/teams`).then((tm) => setTeams(tm));
-        }
+      .then(([p, a, e, t, s]) => {
+        setProgram(p); setAssignments(a); setEnrollments(e); setTeachers(t); setStudents(s);
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false));
   }, [id]);
 
-  const loadTeams = useCallback(() => {
-    if (!cohortId) { setTeams([]); return; }
-    api.get<Team[]>(`/api/cohorts/${cohortId}/teams`).then((tm) => setTeams(tm));
-  }, [cohortId]);
-
   useEffect(() => { load(); }, [load]);
-  useEffect(() => {
-    const t = setTimeout(() => loadTeams(), 0);
-    return () => clearTimeout(t);
-  }, [cohortId, loadTeams]);
 
   const assign = async () => {
     if (!teacherId) return;
@@ -105,18 +84,6 @@ export default function ProgramDetail() {
       await api.post(`/api/admin/programs/${id}/enrollments/${enrollmentId}/withdraw`);
       load();
     } catch (err) { setError(err instanceof Error ? err.message : "Failed to withdraw enrollment"); }
-  };
-
-  const invite = async () => {
-    if (!cohortId) return;
-    setError(""); setInviteToken("");
-    try {
-      const result = await api.post<{ token: string; invitation: { cohortId: string; teamId: string | null } }>(
-        `/api/admin/programs/${id}/invitations`,
-        { cohortId, teamId: teamId || undefined, expiresInHours: 72 },
-      );
-      setInviteToken(result.token);
-    } catch (err) { setError(err instanceof Error ? err.message : "Failed to create invitation"); }
   };
 
   if (loading) return <Spinner className="mt-20" size="lg" />;
@@ -200,29 +167,12 @@ export default function ProgramDetail() {
           </Card>
         </Section>
 
-        <Section title="Student invitations" description="Invite students to self-register into this program." className="lg:col-span-4">
+        <Section title="Student authorizations" description="Invitations must be issued by an assigned teacher for a roster student." className="lg:col-span-4">
           <Card>
-            <CardHeader title="Create invitation" action={<Button size="sm" onClick={() => void invite()}>Create invitation</Button>} />
-            <div className="p-4 space-y-3">
-              <div className="flex gap-2 flex-wrap">
-                <Select label="Cohort" value={cohortId} onChange={(e) => setCohortId(e.target.value)} required className="min-w-[200px]">
-                  <option value="">Select cohort</option>
-                  {cohorts.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </Select>
-                <Select label="Team (optional)" value={teamId} onChange={(e) => setTeamId(e.target.value)} className="min-w-[200px]">
-                  <option value="">No team (student assigned later)</option>
-                  {teams.filter((t) => t.cohortId === cohortId).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                </Select>
-              </div>
-              {inviteToken ? (
-                <div className="rounded-lg border border-success-200 bg-success-50 p-4">
-                  <p className="font-medium text-success-800">Invitation created successfully</p>
-                  <p className="mt-1 break-all font-mono text-[11px] text-success-900">{inviteToken}</p>
-                  <p className="mt-1 text-[11px] text-success-700">Share this token once. It expires in 72 hours.</p>
-                </div>
-              ) : (
-                <EmptyState title="No invitation generated" description="Select a cohort and create an invitation for student self-registration." size="compact" />
-              )}
+            <div className="p-4">
+              <p className="text-sm text-text-secondary">
+                Use the teacher student roster to select an eligible student and issue a single-use invitation.
+              </p>
             </div>
           </Card>
         </Section>

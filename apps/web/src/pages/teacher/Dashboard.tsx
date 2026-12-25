@@ -1,6 +1,6 @@
 ﻿import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../../lib/api.ts";
+import { api, ApiError } from "../../lib/api.ts";
 import { formatDate } from "../../lib/format.ts";
 import { cn } from "../../lib/cn.ts";
 import { Button, Icon, Skeleton } from "../../components/ui.tsx";
@@ -18,7 +18,6 @@ interface Business {
 interface Cohort {
   id: string;
   name: string;
-  _count: { teams: number; members: number };
 }
 
 interface Program {
@@ -27,6 +26,23 @@ interface Program {
   status: string;
   academicYear: { name: string };
   _count: { enrollments: number; businessPlans: number };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseCohorts(value: unknown): Cohort[] {
+  if (!Array.isArray(value)) {
+    throw new Error("Invalid cohort response: expected a list");
+  }
+
+  return value.map((cohort, index) => {
+    if (!isRecord(cohort) || typeof cohort["id"] !== "string" || typeof cohort["name"] !== "string") {
+      throw new Error(`Invalid cohort response at item ${index}`);
+    }
+    return { id: cohort["id"], name: cohort["name"] };
+  });
 }
 
 // ── Design primitives ─────────────────────────────────────────────────────────
@@ -168,7 +184,7 @@ function Chip({
 // KPI stat card
 interface KpiCardProps {
   label: string;
-  value: number;
+  value: number | string;
   descriptor: string;
   iconPath: string;
   iconBg: string;   // inline bg colour
@@ -202,7 +218,7 @@ function KpiCard({ label, value, descriptor, iconPath, iconBg, iconColor, to }: 
           className="text-[28px] font-bold tabular-nums leading-none"
           style={{ color: "var(--color-bb-forest)" }}
         >
-          {value.toLocaleString("en-IN")}
+          {typeof value === "number" ? value.toLocaleString("en-IN") : value}
         </p>
         <p className="mt-1.5 text-[11px] text-text-muted">{descriptor}</p>
       </div>
@@ -284,25 +300,82 @@ function DashboardSkeleton() {
 // ── Main component ────────────────────────────────────────────────────────────
 
 export default function TeacherDashboard() {
-  const [cohorts, setCohorts]   = useState<Cohort[]>([]);
-  const [pending, setPending]   = useState<Business[]>([]);
-  const [programs, setPrograms] = useState<Program[]>([]);
-  const [loading, setLoading]   = useState(true);
-  const [error, setError]       = useState("");
+  const [cohorts, setCohorts]                     = useState<Cohort[]>([]);
+  const [cohortsRestricted, setCohortsRestricted] = useState(false);
+  const [cohortsError, setCohortsError]           = useState("");
+  const [pending, setPending]                     = useState<Business[]>([]);
+  const [programs, setPrograms]                   = useState<Program[]>([]);
+  const [loading, setLoading]                     = useState(true);
+  const [error, setError]                         = useState("");
 
   useEffect(() => {
-    Promise.all([
-      api.get<Cohort[]>("/api/cohorts"),
+    let active = true;
+
+    const loadCritical = Promise.allSettled([
       api.get<Business[]>("/api/teacher/businesses/pending"),
       api.get<Program[]>("/api/programs"),
-    ])
-      .then(([c, p, prog]) => {
+    ]).then(([pendingResult, programsResult]) => {
+      if (!active) return;
+      const errors: string[] = [];
+
+      if (pendingResult.status === "fulfilled") {
+        setPending(pendingResult.value);
+      } else {
+        errors.push(
+          pendingResult.reason instanceof Error
+            ? pendingResult.reason.message
+            : "Failed to load pending businesses",
+        );
+      }
+
+      if (programsResult.status === "fulfilled") {
+        setPrograms(programsResult.value);
+      } else {
+        errors.push(
+          programsResult.reason instanceof Error
+            ? programsResult.reason.message
+            : "Failed to load assigned programs",
+        );
+      }
+
+      if (errors.length > 0) {
+        setError(errors.join(" · "));
+      }
+    });
+
+    // Keep selector data independent so a cohort endpoint failure does not
+    // prevent the assigned-program and approval sections from loading.
+    const loadCohorts = api
+      .get<unknown>("/api/cohorts")
+      .then(parseCohorts)
+      .then((c) => {
+        if (!active) return;
         setCohorts(c);
-        setPending(p);
-        setPrograms(prog);
+        setCohortsRestricted(false);
+        setCohortsError("");
       })
-      .catch((e: Error) => setError(e.message))
-      .finally(() => setLoading(false));
+      .catch((err: unknown) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 403) {
+          setCohorts([]);
+          setCohortsRestricted(true);
+          setCohortsError("");
+        } else {
+          setCohorts([]);
+          setCohortsRestricted(false);
+          setCohortsError(
+            err instanceof Error ? err.message : "Failed to load cohorts",
+          );
+        }
+      });
+
+    void Promise.all([loadCritical, loadCohorts]).finally(() => {
+      if (active) setLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   if (loading) return <DashboardSkeleton />;
@@ -319,11 +392,20 @@ export default function TeacherDashboard() {
       </div>
     );
 
-  const totalTeams    = cohorts.reduce((s, c) => s + c._count.teams, 0);
-  const totalStudents = cohorts.reduce((s, c) => s + c._count.members, 0);
+  const totalCohorts  = cohortsRestricted || cohortsError ? "—" : cohorts.length;
+  const totalStudents = "—";
 
   // ── Action centre items ───────────────────────────────────────────────────
   const actionCentre = [
+    {
+      title:     "Student authorization",
+      desc:      "Invite roster students into your programs",
+      to:        "/teacher/students",
+      iconPath:  "M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75",
+      iconBg:    "rgba(22,95,74,0.1)",
+      iconColor: "var(--color-bb-forest)",
+      count:     undefined,
+    },
     {
       title:     "Business approvals",
       desc:      "Review pending business registrations",
@@ -434,22 +516,34 @@ export default function TeacherDashboard() {
           to="/teacher/programs"
         />
         <KpiCard
-          label="Cohorts & Teams"
-          value={totalTeams}
-          descriptor="Teams across your cohorts"
+          label="Cohorts"
+          value={totalCohorts}
+          descriptor={
+            cohortsRestricted
+              ? "Managed by school admin"
+              : cohortsError
+                ? "Unavailable right now"
+                : "Available in your institution"
+          }
           iconPath="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0"
           iconBg="var(--color-sky-50)"
           iconColor="var(--color-sky-600)"
-          to="/teacher/cohorts"
+          to={cohortsRestricted ? undefined : "/teacher/cohorts"}
         />
         <KpiCard
           label="Students"
           value={totalStudents}
-          descriptor="Across assigned cohorts"
+          descriptor={
+            cohortsRestricted
+              ? "Managed by school admin"
+              : cohortsError
+                ? "Unavailable right now"
+                : "Membership totals are not included in the teacher view"
+          }
           iconPath="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"
           iconBg="var(--color-success-50)"
           iconColor="var(--color-success-600)"
-          to="/teacher/cohorts"
+          to={cohortsRestricted ? undefined : "/teacher/cohorts"}
         />
         <KpiCard
           label="Plans to Review"
@@ -670,30 +764,51 @@ export default function TeacherDashboard() {
           {/* ── Cohorts & teams ───────────────────────────────────────── */}
           <SectionCard>
             <CardHead
-              title="Cohorts & teams"
-              subtitle="Student groups you oversee"
-              badge={<Chip variant="neutral">Cohorts</Chip>}
+              title="Cohorts"
+              subtitle={cohortsRestricted ? "Managed by school administrators" : "Cohorts available in your institution"}
+              badge={<Chip variant="neutral">{cohortsRestricted ? "Admin managed" : "Cohorts"}</Chip>}
               action={
-                <Link
-                  to="/teacher/cohorts"
-                  className="text-[11px] font-semibold transition-colors"
-                  style={{ color: "var(--color-bb-emerald)" }}
-                >
-                  Manage →
-                </Link>
+                cohortsRestricted ? undefined : (
+                  <Link
+                    to="/teacher/cohorts"
+                    className="text-[11px] font-semibold transition-colors"
+                    style={{ color: "var(--color-bb-emerald)" }}
+                  >
+                    Manage →
+                  </Link>
+                )
               }
             />
             <div
               className="border-t px-5 pb-5"
               style={{ borderColor: "var(--color-border-light)" }}
             >
-              {cohorts.length === 0 ? (
+              {cohortsRestricted ? (
+                <EmptyBlock
+                  iconPath="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+                  iconBg="var(--color-surface-100)"
+                  iconColor="var(--color-text-muted)"
+                  title="Cohort management is currently admin-only"
+                  description="Cohorts and teams are managed by your school administrator while program-level cohort scoping is prepared."
+                />
+              ) : cohortsError ? (
+                <div
+                  className="mt-4 rounded-lg border px-3.5 py-2.5 text-[12px]"
+                  style={{
+                    backgroundColor: "var(--color-danger-50)",
+                    borderColor:     "var(--color-danger-200)",
+                    color:           "var(--color-danger-700)",
+                  }}
+                >
+                  {cohortsError}
+                </div>
+              ) : cohorts.length === 0 ? (
                 <EmptyBlock
                   iconPath="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"
                   iconBg="var(--color-sky-50)"
                   iconColor="var(--color-sky-600)"
                   title="No cohorts to show yet"
-                  description="Create a cohort, organize teams and invite students to get started."
+                  description="Cohorts and teams will appear here after your school administrator creates them."
                 />
               ) : (
                 <div className="divide-y" style={{ borderColor: "rgba(228,226,216,0.6)" }}>
@@ -701,12 +816,6 @@ export default function TeacherDashboard() {
                     <div key={c.id} className="flex items-center justify-between py-2.5">
                       <span className="text-[12px] text-text-secondary truncate">
                         {c.name}
-                      </span>
-                      <span
-                        className="text-[11px] font-semibold tabular-nums shrink-0"
-                        style={{ color: "var(--color-bb-forest)" }}
-                      >
-                        {c._count.teams} team{c._count.teams !== 1 ? "s" : ""} · {c._count.members} member{c._count.members !== 1 ? "s" : ""}
                       </span>
                     </div>
                   ))}

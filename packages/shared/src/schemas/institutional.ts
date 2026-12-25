@@ -121,7 +121,79 @@ export const enrollStudentSchema = z.object({
 
 export type EnrollStudentInput = z.infer<typeof enrollStudentSchema>;
 
+export const institutionStudentStatusSchema = z.enum(["ACTIVE", "INACTIVE"]);
+
+const optionalRosterEmail = z
+  .union([z.string(), z.null()])
+  .optional()
+  .transform((value) => {
+    if (value == null) return undefined;
+    const trimmed = value.trim().toLowerCase();
+    return trimmed.length === 0 ? undefined : trimmed;
+  })
+  .refine((value) => value === undefined || z.string().email().safeParse(value).success, {
+    message: "Enter a valid email address",
+  });
+
+export const createInstitutionStudentSchema = z.object({
+  studentCode: z.string().trim().min(1).max(64),
+  fullName: z.string().trim().min(1).max(128),
+  classGrade: z.string().trim().min(1).max(32),
+  section: z
+    .string()
+    .trim()
+    .max(32)
+    .optional()
+    .transform((value) => (value ? value : undefined)),
+  email: optionalRosterEmail,
+});
+
+export type CreateInstitutionStudentInput = z.infer<typeof createInstitutionStudentSchema>;
+
+export const updateInstitutionStudentSchema = z
+  .object({
+    studentCode: z.string().trim().min(1).max(64).optional(),
+    fullName: z.string().trim().min(1).max(128).optional(),
+    classGrade: z.string().trim().min(1).max(32).optional(),
+    section: z.union([z.string().trim().max(32), z.null()]).optional(),
+    email: z.union([z.string(), z.null()]).optional(),
+    status: institutionStudentStatusSchema.optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.email !== undefined && value.email !== null) {
+      const trimmed = value.email.trim().toLowerCase();
+      if (trimmed.length > 0 && !z.string().email().safeParse(trimmed).success) {
+        ctx.addIssue({ code: "custom", path: ["email"], message: "Enter a valid email address" });
+      }
+    }
+  });
+
+export type UpdateInstitutionStudentInput = z.infer<typeof updateInstitutionStudentSchema>;
+
+export const importInstitutionStudentsSchema = z.object({
+  csv: z.string().min(1, "CSV is required").max(500_000),
+});
+
+export type ImportInstitutionStudentsInput = z.infer<typeof importInstitutionStudentsSchema>;
+
+export const authorizeStudentsSchema = z.object({
+  institutionStudentIds: z
+    .array(uuid)
+    .min(1, "Select at least one student")
+    .max(100)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: "Select each student only once",
+    }),
+  programId: uuid,
+  cohortId: uuid,
+  teamId: z.string().uuid().optional(),
+  expiresInHours: z.number().int().min(1).max(720).default(168),
+});
+
+export type AuthorizeStudentsInput = z.infer<typeof authorizeStudentsSchema>;
+
 export const createProgramInvitationSchema = z.object({
+  institutionStudentId: uuid,
   cohortId: uuid,
   teamId: z.string().uuid().optional(),
   expiresInHours: z.number().int().min(1).max(720).default(72),

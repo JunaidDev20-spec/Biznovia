@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import app from "../app.js";
 import prisma from "../lib/prisma.js";
-import { createSecondSchool, cleanupSecondSchool, emailFor } from "./helpers.js";
+import { createSecondSchool, cleanupSecondSchool, createRosterLinkedStudent } from "./helpers.js";
 import { findDemoAccount } from "../lib/demo-accounts.js";
 
 /**
@@ -14,6 +14,7 @@ import { findDemoAccount } from "../lib/demo-accounts.js";
  */
 
 // Shared state
+let adminToken: string;
 let teacherToken: string;
 let schoolId: string;
 let cohortId: string;
@@ -33,6 +34,7 @@ let secondSchool: { school: { id: string }; teacher: { id: string }; suspendedSt
 
 const created = {
   users: [] as string[],
+  rosterIds: [] as string[],
   cohorts: [] as string[],
   teams: [] as string[],
   invitations: [] as string[],
@@ -47,6 +49,8 @@ async function login(email: string, password: string) {
 }
 
 beforeAll(async () => {
+  const a = await login(findDemoAccount("ADMIN")!.email, findDemoAccount("ADMIN")!.password);
+  adminToken = a.token;
   const t = await login(findDemoAccount("TEACHER")!.email, findDemoAccount("TEACHER")!.password);
   teacherToken = t.token;
   schoolId = t.schoolId;
@@ -56,35 +60,36 @@ beforeAll(async () => {
 
 afterAll(async () => {
   // Clean up in FK-safe order
+  await prisma.saleItem.deleteMany({ where: { businessId: { in: created.businesses } } });
   for (const pid of created.products) {
-    await prisma.inventoryBalance.deleteMany({ where: { productId: pid } }).catch(() => {});
-    await prisma.inventoryMovement.deleteMany({ where: { productId: pid } }).catch(() => {});
+    await prisma.inventoryBalance.deleteMany({ where: { productId: pid } });
+    await prisma.inventoryMovement.deleteMany({ where: { productId: pid } });
   }
-  await prisma.saleItem.deleteMany({ where: { schoolId } }).catch(() => {});
-  await prisma.sale.deleteMany({ where: { schoolId, businessId: { in: created.businesses } } }).catch(() => {});
-  await prisma.expense.deleteMany({ where: { schoolId, businessId: { in: created.businesses } } }).catch(() => {});
-  await prisma.product.deleteMany({ where: { id: { in: created.products } } }).catch(() => {});
-  await prisma.businessStatusEvent.deleteMany({ where: { businessId: { in: created.businesses } } }).catch(() => {});
-  await prisma.business.deleteMany({ where: { id: { in: created.businesses } } }).catch(() => {});
-  await prisma.studentInvitation.deleteMany({ where: { id: { in: created.invitations } } }).catch(() => {});
-  await prisma.teamMember.deleteMany({ where: { teamId: { in: created.teams } } }).catch(() => {});
-  await prisma.team.deleteMany({ where: { id: { in: created.teams } } }).catch(() => {});
-await prisma.cohort.deleteMany({ where: { id: { in: created.cohorts } } }).catch(() => {});
-  await prisma.reversalRequest.deleteMany({ where: { businessId: { in: created.businesses } } }).catch(() => {});
-  await prisma.auditLog.deleteMany({ where: { actorId: { in: created.users } } }).catch(() => {});
-  await prisma.user.deleteMany({ where: { id: { in: created.users } } }).catch(() => {});
-  if (created.secondSchoolId) await cleanupSecondSchool(created.secondSchoolId).catch(() => {});
+  await prisma.sale.deleteMany({ where: { schoolId, businessId: { in: created.businesses } } });
+  await prisma.expense.deleteMany({ where: { schoolId, businessId: { in: created.businesses } } });
+  await prisma.product.deleteMany({ where: { id: { in: created.products } } });
+  await prisma.businessStatusEvent.deleteMany({ where: { businessId: { in: created.businesses } } });
+  await prisma.business.deleteMany({ where: { id: { in: created.businesses } } });
+  await prisma.studentInvitation.deleteMany({ where: { id: { in: created.invitations } } });
+  await prisma.teamMember.deleteMany({ where: { teamId: { in: created.teams } } });
+  await prisma.team.deleteMany({ where: { id: { in: created.teams } } });
+  await prisma.cohort.deleteMany({ where: { id: { in: created.cohorts } } });
+  await prisma.reversalRequest.deleteMany({ where: { businessId: { in: created.businesses } } });
+  await prisma.auditLog.deleteMany({ where: { actorId: { in: created.users } } });
+  await prisma.institutionStudent.deleteMany({ where: { id: { in: created.rosterIds } } });
+  await prisma.user.deleteMany({ where: { id: { in: created.users } } });
+  if (created.secondSchoolId) await cleanupSecondSchool(created.secondSchoolId);
 });
 
 // ---- Setup: create cohort, teams, students, businesses ----
 
 it("setup: create cohort and teams", async () => {
-  const cRes = await request(app).post("/api/cohorts").set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ name: "Financial Cohort " + Date.now() });
+  const cRes = await request(app).post("/api/cohorts").set("Authorization", `Bearer ${adminToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ name: "Financial Cohort " + Date.now() });
   cohortId = cRes.body.data.id;
   created.cohorts.push(cohortId);
 
   for (const name of ["Fin Team A", "Fin Team B"]) {
-    const tRes = await request(app).post(`/api/cohorts/${cohortId}/teams`).set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ name });
+    const tRes = await request(app).post(`/api/cohorts/${cohortId}/teams`).set("Authorization", `Bearer ${adminToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ name });
     created.teams.push(tRes.body.data.id);
     if (name === "Fin Team A") teamAId = tRes.body.data.id;
     else teamBId = tRes.body.data.id;
@@ -93,38 +98,34 @@ it("setup: create cohort and teams", async () => {
 
 it("setup: register students and create businesses", async () => {
   // Student 1
-  const inv1 = await request(app).post(`/api/cohorts/${cohortId}/invitations`).set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ teamId: teamAId });
-  created.invitations.push(inv1.body.data.invitation.id);
-  const reg1 = await request(app).post("/api/auth/register-student").set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({
-    invitationToken: inv1.body.data.token,
-    name: "Fin Student 1",
-    username: "finstu1" + Date.now(),
-    email: emailFor("finstu1" + Date.now()),
-    password: "finpass123",
-  });
-  studentToken = reg1.body.data.token;
-  studentId = reg1.body.data.user.id;
+  const student1 = await createRosterLinkedStudent(
+    schoolId,
+    "Fin Student 1",
+    "finstu1" + Date.now(),
+    { teamId: teamAId, password: "finpass123" },
+  );
+  studentToken = student1.token;
+  studentId = student1.user.id;
   created.users.push(studentId);
+  created.rosterIds.push(student1.roster.id);
 
   // Student 2
-  const inv2 = await request(app).post(`/api/cohorts/${cohortId}/invitations`).set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ teamId: teamBId });
-  created.invitations.push(inv2.body.data.invitation.id);
-  const reg2 = await request(app).post("/api/auth/register-student").set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({
-    invitationToken: inv2.body.data.token,
-    name: "Fin Student 2",
-    username: "finstu2" + Date.now(),
-    email: emailFor("finstu2" + Date.now()),
-    password: "finpass456",
-  });
-  student2Token = reg2.body.data.token;
-  student2Id = reg2.body.data.user.id;
+  const student2 = await createRosterLinkedStudent(
+    schoolId,
+    "Fin Student 2",
+    "finstu2" + Date.now(),
+    { teamId: teamBId, password: "finpass456" },
+  );
+  student2Token = student2.token;
+  student2Id = student2.user.id;
   created.users.push(student2Id);
+  created.rosterIds.push(student2.roster.id);
 
   // Business A (approved)
   const bizA = await request(app).post("/api/businesses").set("Authorization", `Bearer ${studentToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ teamId: teamAId, name: "Fin Business A" });
   businessAId = bizA.body.data.id;
   created.businesses.push(businessAId);
-  await request(app).post(`/api/businesses/${businessAId}/approve`).set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({});
+  await request(app).post(`/api/businesses/${businessAId}/approve`).set("Authorization", `Bearer ${adminToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({});
 
   // Business B (pending — for rejection tests)
   const bizB = await request(app).post("/api/businesses").set("Authorization", `Bearer ${student2Token}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ teamId: teamBId, name: "Fin Business B" });
@@ -548,40 +549,35 @@ describe("Acceptance scenario: 50 units @ ₹10, sell 35 @ ₹20, expense ₹50"
   let accBusinessId: string;
   let accCohortId: string;
   let accTeamId: string;
-  let accInvId: string;
   let accStudentToken: string;
   let accStudentId: string;
 
   beforeAll(async () => {
     // Create a fresh cohort, team, student, and business for this test
-    const cRes = await request(app).post("/api/cohorts").set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ name: "Acceptance Cohort " + Date.now() });
+    const cRes = await request(app).post("/api/cohorts").set("Authorization", `Bearer ${adminToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ name: "Acceptance Cohort " + Date.now() });
     accCohortId = cRes.body.data.id;
     created.cohorts.push(accCohortId);
 
-    const tRes = await request(app).post(`/api/cohorts/${accCohortId}/teams`).set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ name: "Acceptance Team" });
+    const tRes = await request(app).post(`/api/cohorts/${accCohortId}/teams`).set("Authorization", `Bearer ${adminToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ name: "Acceptance Team" });
     accTeamId = tRes.body.data.id;
     created.teams.push(accTeamId);
 
-    const invRes = await request(app).post(`/api/cohorts/${accCohortId}/invitations`).set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ teamId: accTeamId });
-    accInvId = invRes.body.data.invitation.id;
-    created.invitations.push(accInvId);
-
-    const regRes = await request(app).post("/api/auth/register-student").set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({
-      invitationToken: invRes.body.data.token,
-      name: "Acceptance Student",
-      username: "accstu" + Date.now(),
-      email: emailFor("accstu" + Date.now()),
-      password: "accpass123",
-    });
-    accStudentToken = regRes.body.data.token;
-    accStudentId = regRes.body.data.user.id;
+    const acceptanceStudent = await createRosterLinkedStudent(
+      schoolId,
+      "Acceptance Student",
+      "accstu" + Date.now(),
+      { teamId: accTeamId, password: "accpass123" },
+    );
+    accStudentToken = acceptanceStudent.token;
+    accStudentId = acceptanceStudent.user.id;
     created.users.push(accStudentId);
+    created.rosterIds.push(acceptanceStudent.roster.id);
 
     const bizRes = await request(app).post("/api/businesses").set("Authorization", `Bearer ${accStudentToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ teamId: accTeamId, name: "Acceptance Business" });
     accBusinessId = bizRes.body.data.id;
     created.businesses.push(accBusinessId);
 
-    await request(app).post(`/api/businesses/${accBusinessId}/approve`).set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({});
+    await request(app).post(`/api/businesses/${accBusinessId}/approve`).set("Authorization", `Bearer ${adminToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({});
 
     const pRes = await request(app).post(`/api/businesses/${accBusinessId}/products`).set("Authorization", `Bearer ${accStudentToken}`).set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ name: "Acceptance Product" });
     accProductId = pRes.body.data.id;

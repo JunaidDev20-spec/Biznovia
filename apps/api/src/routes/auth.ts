@@ -4,8 +4,9 @@ import { verifyPassword } from "../lib/password.js";
 import { signToken } from "../lib/jwt.js";
 import { success, failure } from "../lib/api-response.js";
 import { requireAuth } from "../middleware/auth.js";
-import { loginSchema, registerStudentSchema } from "@biznovia/shared";
+import { activateStudentSchema, loginSchema, registerStudentSchema } from "@biznovia/shared";
 import * as invitationService from "../services/invitation.js";
+import * as authorizationService from "../services/student-authorization.js";
 import { HttpError } from "../lib/errors.js";
 import { env } from "../lib/env.js";
 import { DEMO_ACCOUNTS } from "../lib/demo-accounts.js";
@@ -139,6 +140,52 @@ router.get("/me", requireAuth, async (req, res, next) => {
 // for API symmetry and future blacklisting support.
 router.post("/logout", requireAuth, (_req, res) => {
   return success(res, { message: "Logged out" });
+});
+
+// GET /api/auth/register-student/preview?token=
+// Public. Returns institution and program context for a roster invitation.
+// Does not return student IDs, emails, or token hashes.
+router.get("/register-student/preview", async (req, res, next) => {
+  try {
+    const token = typeof req.query.token === "string" ? req.query.token.trim() : "";
+    if (!token) return failure(res, "Invalid invitation token", 400);
+    const preview = await authorizationService.previewRosterInvitation(token);
+    return success(res, preview);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/auth/activate-student
+// Public roster activation. School, program, cohort, team and student record
+// come from the invitation, never from the request body.
+router.post("/activate-student", async (req, res, next) => {
+  try {
+    const parsed = activateStudentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return failure(res, parsed.error.issues[0]?.message ?? "Invalid request", 400);
+    }
+    const result = await authorizationService.activateRosterStudent(parsed.data);
+    const token = signToken({
+      userId: result.user.id,
+      schoolId: result.schoolId,
+      role: "STUDENT",
+      username: result.user.username,
+    });
+    return success(res, {
+      token,
+      user: result.user,
+      schoolId: result.schoolId,
+      cohortId: result.cohortId,
+      teamId: result.teamId ?? null,
+      programId: result.programId,
+    }, 201);
+  } catch (err) {
+    if (err instanceof HttpError) {
+      return failure(res, err.message, err.status);
+    }
+    next(err);
+  }
 });
 
 // POST /api/auth/register-student

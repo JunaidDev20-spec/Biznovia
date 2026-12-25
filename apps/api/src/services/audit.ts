@@ -1,5 +1,6 @@
 import prisma from "../lib/prisma.js";
 import { notFound, forbidden } from "../lib/errors.js";
+import { assertTeacherBusinessAccess } from "./authorization.js";
 import type { AuditAction, Prisma } from "@prisma/client";
 
 interface AuditEntry {
@@ -51,6 +52,9 @@ export async function getBusinessAuditLogs(
     include: { team: { include: { members: { where: { userId } } } } },
   });
   if (!business) throw notFound("Business not found");
+  if (role === "TEACHER") {
+    await assertTeacherBusinessAccess(prisma, schoolId, role, userId, businessId);
+  }
   if (role === "STUDENT" && business.team.members.length === 0) {
     throw forbidden("You do not have access to this business");
   }

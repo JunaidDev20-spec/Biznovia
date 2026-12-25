@@ -100,33 +100,44 @@ describe("Institutional readiness end-to-end", () => {
       .send({ teacherId: second.teacherId });
     expect(assign.status).toBe(201);
 
-    // Create cohort and team for invitation context
+    // Create cohort and team for invitation context (ADMIN-only per Decision A1)
     const cohortRes = await request(app)
       .post("/api/cohorts")
-      .set("Authorization", `Bearer ${second.teacherToken}`)
+      .set("Authorization", `Bearer ${second.adminToken}`)
       .send({ name: "Institutional Cohort" });
     expect(cohortRes.status).toBe(201);
     second.cohortId = cohortRes.body.data.id;
 
     const teamRes = await request(app)
       .post(`/api/cohorts/${second.cohortId}/teams`)
-      .set("Authorization", `Bearer ${second.teacherToken}`)
+      .set("Authorization", `Bearer ${second.adminToken}`)
       .send({ name: "Institutional Team" });
     expect(teamRes.status).toBe(201);
     second.teamId = teamRes.body.data.id;
 
-    const invite = await request(app)
-      .post(`/api/admin/programs/${second.programId}/invitations`)
+    const roster = await request(app)
+      .post("/api/admin/students")
       .set("Authorization", `Bearer ${second.adminToken}`)
-      .send({ cohortId: second.cohortId, teamId: second.teamId, expiresInHours: 72 });
+      .send({ studentCode: `READINESS-${Date.now()}`, fullName: "Institutional Student", classGrade: "10" });
+    expect(roster.status).toBe(201);
+
+    const invite = await request(app)
+      .post("/api/teacher/student-authorizations")
+      .set("Authorization", `Bearer ${second.teacherToken}`)
+      .send({
+        institutionStudentIds: [roster.body.data.id],
+        programId: second.programId,
+        cohortId: second.cohortId,
+        teamId: second.teamId,
+        expiresInHours: 72,
+      });
     expect(invite.status).toBe(201);
-    const token = invite.body.data.token;
+    const token = invite.body.data.invitations[0].token;
     expect(token).toBeTypeOf("string");
 
     second.studentUsername = "inst_student_" + Date.now();
-    const register = await request(app).post("/api/auth/register-student").send({
+    const register = await request(app).post("/api/auth/activate-student").send({
       invitationToken: token,
-      name: "Institutional Student",
       username: second.studentUsername,
       email: emailFor(second.studentUsername),
       password: "student123",

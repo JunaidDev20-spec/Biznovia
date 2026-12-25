@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import app from "../app.js";
 import { findDemoAccount } from "../lib/demo-accounts.js";
-import { emailFor } from "./helpers.js";
+import { createRosterLinkedStudent } from "./helpers.js";
 
 import prisma from "../lib/prisma.js";
 
@@ -16,23 +16,26 @@ describe("financial route idempotency", () => {
   let schoolId: string;
 
   beforeAll(async () => {
-    const t = await request(app).post("/api/auth/login").set("Idempotency-Key", "setup-" + Math.random()).send({ email: findDemoAccount("TEACHER")!.email, password: findDemoAccount("TEACHER")!.password });
-    teacherToken = t.body.data.token;
-    schoolId = t.body.data.user.schoolId;
+    const a = await request(app).post("/api/auth/login").set("Idempotency-Key", "setup-a-" + Math.random()).send({ email: findDemoAccount("ADMIN")!.email, password: findDemoAccount("ADMIN")!.password });
+    const adminToken = a.body.data.token;
+    schoolId = a.body.data.user.schoolId;
 
-    const cRes = await request(app).post("/api/cohorts").set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "c-" + Math.random()).send({ name: "RouteIdem " + Date.now() });
+    const cRes = await request(app).post("/api/cohorts").set("Authorization", `Bearer ${adminToken}`).set("Idempotency-Key", "c-" + Math.random()).send({ name: "RouteIdem " + Date.now() });
     cohortId = cRes.body.data.id;
-    const tRes = await request(app).post(`/api/cohorts/${cohortId}/teams`).set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "t-" + Math.random()).send({ name: "RouteTeam" });
+    const tRes = await request(app).post(`/api/cohorts/${cohortId}/teams`).set("Authorization", `Bearer ${adminToken}`).set("Idempotency-Key", "t-" + Math.random()).send({ name: "RouteTeam" });
     teamId = tRes.body.data.id;
 
-    const invRes = await request(app).post(`/api/cohorts/${cohortId}/invitations`).set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "inv-" + Math.random()).send({ teamId, expiresInHours: 72 });
-    const regRes = await request(app).post("/api/auth/register-student").set("Idempotency-Key", "reg-" + Math.random()).send({ invitationToken: invRes.body.data.token, name: "Route Student", username: "route_" + Date.now(),
-      email: emailFor("route_" + Date.now()), password: "password123" });
-    studentToken = regRes.body.data.token;
+    const student = await createRosterLinkedStudent(
+      schoolId,
+      "Route Student",
+      "route_" + Date.now(),
+      { teamId, password: "password123" },
+    );
+    studentToken = student.token;
 
     const bRes = await request(app).post("/api/businesses").set("Authorization", `Bearer ${studentToken}`).set("Idempotency-Key", "b-" + Math.random()).send({ teamId, name: "Route Biz" });
     businessId = bRes.body.data.id;
-    await request(app).post(`/api/businesses/${businessId}/approve`).set("Authorization", `Bearer ${teacherToken}`).set("Idempotency-Key", "ap-" + Math.random()).send({});
+    await request(app).post(`/api/businesses/${businessId}/approve`).set("Authorization", `Bearer ${adminToken}`).set("Idempotency-Key", "ap-" + Math.random()).send({});
     const pRes = await request(app).post(`/api/businesses/${businessId}/products`).set("Authorization", `Bearer ${studentToken}`).set("Idempotency-Key", "p-" + Math.random()).send({ name: "Route Product", unit: "piece" });
     productId = pRes.body.data.id;
     await request(app).post(`/api/products/${productId}/stock-in`).set("Authorization", `Bearer ${studentToken}`).set("Idempotency-Key", "si-" + Math.random()).send({ quantity: 50, unitCostPaise: 1000 });

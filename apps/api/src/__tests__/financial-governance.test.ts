@@ -2,7 +2,14 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import app from "../app.js";
 import prisma from "../lib/prisma.js";
-import { createSecondSchool, cleanupSecondSchool, emailFor } from "./helpers.js";
+import {
+  createSecondSchool,
+  cleanupSecondSchool,
+  createAssignedProgram,
+  assignBusinessToProgram,
+  cleanupAssignedProgram,
+  createRosterLinkedStudent,
+} from "./helpers.js";
 import { findDemoAccount } from "../lib/demo-accounts.js";
 
 /**
@@ -15,10 +22,13 @@ import { findDemoAccount } from "../lib/demo-accounts.js";
  * - teacher-approved reversal requests for suspended businesses
  */
 
+let adminToken: string;
 let teacherToken: string;
 let teacherBToken: string;
 let teacherBId: string;
 let schoolId: string;
+let assignedYearId: string;
+let assignedProgramId: string;
 let secondSchool: Awaited<ReturnType<typeof createSecondSchool>>;
 
 let cohortId: string;
@@ -63,6 +73,7 @@ let expenseBRequestId: string;
 
 const created = {
   users: [] as string[],
+  rosterIds: [] as string[],
   cohorts: [] as string[],
   teams: [] as string[],
   invitations: [] as string[],
@@ -85,27 +96,13 @@ async function login(email: string, password: string) {
 }
 
 async function createStudent(teamId: string, name: string, username: string) {
-  const inv = await request(app)
-    .post(`/api/cohorts/${cohortId}/invitations`)
-    .set("Authorization", `Bearer ${teacherToken}`)
-    .set("Idempotency-Key", key("inv"))
-    .send({ teamId, expiresInHours: 24 });
-  expect(inv.status).toBe(201);
-  created.invitations.push(inv.body.data.invitation.id);
-
-  const reg = await request(app)
-    .post("/api/auth/register-student")
-    .set("Idempotency-Key", key("reg"))
-    .send({
-      invitationToken: inv.body.data.token,
-      name,
-      username,
-      email: emailFor(username),
-      password: "governance123",
-    });
-  expect(reg.status).toBe(201);
-  created.users.push(reg.body.data.user.id);
-  return { token: reg.body.data.token as string, id: reg.body.data.user.id as string };
+  const student = await createRosterLinkedStudent(schoolId, name, username, {
+    teamId,
+    password: "governance123",
+  });
+  created.users.push(student.user.id);
+  created.rosterIds.push(student.roster.id);
+  return { token: student.token, id: student.user.id };
 }
 
 async function post(path: string, token: string, body: string | object | undefined, prefix = "req") {
@@ -117,9 +114,25 @@ async function post(path: string, token: string, body: string | object | undefin
 }
 
 beforeAll(async () => {
+  const admin = await login(findDemoAccount("ADMIN")!.email, findDemoAccount("ADMIN")!.password);
+  adminToken = admin.token;
+  const adminRecord = await prisma.user.findFirstOrThrow({
+    where: { email: findDemoAccount("ADMIN")!.email, role: "ADMIN", schoolId: admin.schoolId },
+    select: { id: true },
+  });
+
   const teacher = await login(findDemoAccount("TEACHER")!.email, findDemoAccount("TEACHER")!.password);
   teacherToken = teacher.token;
   schoolId = teacher.schoolId;
+
+  const teacherRecord = await prisma.user.findFirstOrThrow({
+    where: { email: findDemoAccount("TEACHER")!.email, role: "TEACHER", schoolId },
+    select: { id: true },
+  });
+
+  const assigned = await createAssignedProgram(schoolId, teacherRecord.id, adminRecord.id, "Governance Program");
+  assignedYearId = assigned.academicYear.id;
+  assignedProgramId = assigned.program.id;
 
   secondSchool = await createSecondSchool();
   created.secondSchoolId = secondSchool.school.id;
@@ -127,7 +140,7 @@ beforeAll(async () => {
   teacherBToken = teacherB.token;
   teacherBId = secondSchool.teacher.id;
 
-  const cohortRes = await post("/api/cohorts", teacherToken, { name: `Governance Cohort ${Date.now()}` }, "cohort");
+  const cohortRes = await post("/api/cohorts", adminToken, { name: `Governance Cohort ${Date.now()}` }, "cohort");
   expect(cohortRes.status).toBe(201);
   cohortId = cohortRes.body.data.id;
   created.cohorts.push(cohortId);
@@ -138,7 +151,7 @@ beforeAll(async () => {
     ["Gov Team C", (id: string) => { teamCId = id; }],
     ["Gov Team D", (id: string) => { teamDId = id; }],
   ] as const) {
-    const teamRes = await post(`/api/cohorts/${cohortId}/teams`, teacherToken, { name }, "team");
+    const teamRes = await post(`/api/cohorts/${cohortId}/teams`, adminToken, { name }, "team");
     expect(teamRes.status).toBe(201);
     created.teams.push(teamRes.body.data.id);
     setter(teamRes.body.data.id);
@@ -164,24 +177,28 @@ beforeAll(async () => {
   expect(bizARes.status).toBe(201);
   businessAId = bizARes.body.data.id;
   created.businesses.push(businessAId);
+  await assignBusinessToProgram(schoolId, businessAId, assignedYearId, assignedProgramId);
   expect((await post(`/api/businesses/${businessAId}/approve`, teacherToken, {}, "approve")).status).toBe(200);
 
   const bizBRes = await post("/api/businesses", studentBToken, { teamId: teamBId, name: `Governance Biz B ${Date.now()}` }, "biz");
   expect(bizBRes.status).toBe(201);
   businessBId = bizBRes.body.data.id;
   created.businesses.push(businessBId);
+  await assignBusinessToProgram(schoolId, businessBId, assignedYearId, assignedProgramId);
   expect((await post(`/api/businesses/${businessBId}/approve`, teacherToken, {}, "approve")).status).toBe(200);
 
   const bizCRes = await post("/api/businesses", studentCToken, { teamId: teamCId, name: `Governance Biz C ${Date.now()}` }, "biz");
   expect(bizCRes.status).toBe(201);
   businessCId = bizCRes.body.data.id;
   created.businesses.push(businessCId);
+  await assignBusinessToProgram(schoolId, businessCId, assignedYearId, assignedProgramId);
   expect((await post(`/api/businesses/${businessCId}/reject`, teacherToken, { note: "Rejected for governance audit test" }, "reject")).status).toBe(200);
 
   const bizDRes = await post("/api/businesses", studentDToken, { teamId: teamDId, name: `Governance Biz D ${Date.now()}` }, "biz");
   expect(bizDRes.status).toBe(201);
   businessDId = bizDRes.body.data.id;
   created.businesses.push(businessDId);
+  await assignBusinessToProgram(schoolId, businessDId, assignedYearId, assignedProgramId);
   expect((await post(`/api/businesses/${businessDId}/approve`, teacherToken, {}, "approve")).status).toBe(200);
 
   const productARes = await post(`/api/businesses/${businessAId}/products`, studentAToken, { name: `Governance Product A ${Date.now()}` }, "product");
@@ -322,7 +339,11 @@ afterAll(async () => {
   await prisma.teamMember.deleteMany({ where: { teamId: { in: created.teams } } }).catch(() => {});
   await prisma.team.deleteMany({ where: { id: { in: created.teams } } }).catch(() => {});
   await prisma.cohort.deleteMany({ where: { id: { in: created.cohorts } } }).catch(() => {});
+  await prisma.institutionStudent.deleteMany({ where: { id: { in: created.rosterIds } } }).catch(() => {});
   await prisma.user.deleteMany({ where: { id: { in: created.users } } }).catch(() => {});
+  if (assignedYearId && assignedProgramId) {
+    await cleanupAssignedProgram(schoolId, assignedYearId, assignedProgramId);
+  }
   if (created.secondSchoolId) await cleanupSecondSchool(created.secondSchoolId).catch(() => {});
 });
 

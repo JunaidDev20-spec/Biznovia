@@ -9,7 +9,6 @@ import {
   updateEnterpriseProgramStatusSchema,
   assignTeacherSchema,
   enrollStudentSchema,
-  createProgramInvitationSchema,
 } from "@biznovia/shared";
 import * as academicYearService from "../services/academic-year.js";
 import * as programService from "../services/program.js";
@@ -278,26 +277,12 @@ router.post("/programs/:id/enrollments/:enrollmentId/withdraw", async (req, res,
   }
 });
 
-router.post("/programs/:id/invitations", async (req, res, next) => {
-  try {
-    const parsed = createProgramInvitationSchema.safeParse(req.body ?? {});
-    if (!parsed.success) {
-      return failure(res, parsed.error.issues[0]?.message ?? "Invalid request", 400);
-    }
-    const result = await programService.createProgramInvitation(
-      req.user!.schoolId,
-      req.user!.userId,
-      paramId(req),
-      {
-        cohortId: parsed.data.cohortId,
-        teamId: parsed.data.teamId,
-        expiresInHours: parsed.data.expiresInHours,
-      },
-    );
-    return success(res, result, 201);
-  } catch (err) {
-    next(err);
-  }
+router.post("/programs/:id/invitations", (_req, res) => {
+  return failure(
+    res,
+    "Student invitations must be issued by an assigned teacher from the institution roster",
+    409,
+  );
 });
 
 router.get("/programs/:id/plans", async (req, res, next) => {

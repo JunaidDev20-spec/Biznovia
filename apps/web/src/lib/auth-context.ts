@@ -17,6 +17,7 @@ export interface AuthState {
   login: (email: string, password: string) => Promise<AuthUser>;
   logout: () => void;
   refresh: () => Promise<void>;
+  establishSession: (token: string) => Promise<void>;
 }
 
 export const AuthContext = createContext<AuthState | null>(null);

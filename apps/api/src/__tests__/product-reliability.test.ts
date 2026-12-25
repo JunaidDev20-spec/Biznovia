@@ -2,7 +2,14 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import app from "../app.js";
 import prisma from "../lib/prisma.js";
-import { createSecondSchool, cleanupSecondSchool, emailFor } from "./helpers.js";
+import {
+  createSecondSchool,
+  cleanupSecondSchool,
+  createSchoolAdmin,
+  createAssignedProgram,
+  assignBusinessToProgram,
+  createRosterLinkedStudent,
+} from "./helpers.js";
 
 interface Scenario {
   businessId: string;
@@ -11,8 +18,11 @@ interface Scenario {
 }
 
 let secondSchoolId: string;
+let adminToken: string;
 let teacherToken: string;
 let cohortId: string;
+let assignedYearId: string;
+let assignedProgramId: string;
 
 function key(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -27,30 +37,24 @@ async function post(path: string, token: string, body: object | string | undefin
 }
 
 async function createApprovedBusiness(label: string): Promise<Scenario> {
-  const teamRes = await post(`/api/cohorts/${cohortId}/teams`, teacherToken, { name: `${label} Team ${Date.now()}` }, "team");
+  const teamRes = await post(`/api/cohorts/${cohortId}/teams`, adminToken, { name: `${label} Team ${Date.now()}` }, "team");
   expect(teamRes.status).toBe(201);
   const teamId = teamRes.body.data.id as string;
 
-  const invRes = await post(`/api/cohorts/${cohortId}/invitations`, teacherToken, { teamId, expiresInHours: 72 }, "inv");
-  expect(invRes.status).toBe(201);
-
-  const regRes = await request(app)
-    .post("/api/auth/register-student")
-    .set("Idempotency-Key", key("reg"))
-    .send({
-      invitationToken: invRes.body.data.token,
-      name: `${label} Student`,
-      username: `${label.replace(/[^a-z0-9]/gi, "").toLowerCase()}${Date.now()}${Math.random().toString(36).slice(2, 6)}`,
-      email: emailFor(`${label.replace(/[^a-z0-9]/gi, "").toLowerCase()}${Date.now()}${Math.random().toString(36).slice(2, 6)}`),
-      password: "product123",
-    });
-  expect(regRes.status).toBe(201);
-  const studentToken = regRes.body.data.token as string;
-  const studentId = regRes.body.data.user.id as string;
+  const username = `${label.replace(/[^a-z0-9]/gi, "").toLowerCase()}${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
+  const student = await createRosterLinkedStudent(
+    secondSchoolId,
+    `${label} Student`,
+    username,
+    { teamId, password: "product123" },
+  );
+  const studentToken = student.token;
+  const studentId = student.user.id;
 
   const bizRes = await post("/api/businesses", studentToken, { teamId, name: `${label} Business ${Date.now()}` }, "biz");
   expect(bizRes.status).toBe(201);
   const businessId = bizRes.body.data.id as string;
+  await assignBusinessToProgram(secondSchoolId, businessId, assignedYearId, assignedProgramId);
 
   const approve = await post(`/api/businesses/${businessId}/approve`, teacherToken, { note: "Approved for product reliability test" }, "approve");
   expect(approve.status).toBe(200);
@@ -79,6 +83,18 @@ beforeAll(async () => {
   const second = await createSecondSchool();
   secondSchoolId = second.school.id;
 
+  const admin = await createSchoolAdmin(secondSchoolId, "prod-admin");
+  const adminLogin = await request(app).post("/api/auth/login").send({
+    email: admin.email,
+    password: admin.password,
+  });
+  expect(adminLogin.status).toBe(200);
+  adminToken = adminLogin.body.data.token;
+
+  const assigned = await createAssignedProgram(secondSchoolId, second.teacher.id, admin.id, "Product Program");
+  assignedYearId = assigned.academicYear.id;
+  assignedProgramId = assigned.program.id;
+
   const login = await request(app).post("/api/auth/login").send({
     email: second.teacher.email,
     password: "teacherB123",
@@ -86,7 +102,7 @@ beforeAll(async () => {
   expect(login.status).toBe(200);
   teacherToken = login.body.data.token;
 
-  const cohort = await post("/api/cohorts", teacherToken, { name: `Product Reliability Cohort ${Date.now()}` }, "cohort");
+  const cohort = await post("/api/cohorts", adminToken, { name: `Product Reliability Cohort ${Date.now()}` }, "cohort");
   expect(cohort.status).toBe(201);
   cohortId = cohort.body.data.id;
 });
@@ -172,11 +188,11 @@ describe("product mutation idempotency", () => {
     const firstScenario = await createApprovedBusiness("CrossTargetA");
     const firstProduct = await createProduct(firstScenario, `Cross Product A ${Date.now()}`);
 
-    const secondCohortRes = await post("/api/cohorts", teacherToken, { name: `Cross Target Cohort ${Date.now()}` }, "cohort");
+    const secondCohortRes = await post("/api/cohorts", adminToken, { name: `Cross Target Cohort ${Date.now()}` }, "cohort");
     expect(secondCohortRes.status).toBe(201);
     const secondCohortId = secondCohortRes.body.data.id as string;
 
-    const secondTeamRes = await post(`/api/cohorts/${secondCohortId}/teams`, teacherToken, { name: `Cross Target Team ${Date.now()}` }, "team");
+    const secondTeamRes = await post(`/api/cohorts/${secondCohortId}/teams`, adminToken, { name: `Cross Target Team ${Date.now()}` }, "team");
     expect(secondTeamRes.status).toBe(201);
     const secondTeamId = secondTeamRes.body.data.id as string;
 
@@ -195,6 +211,7 @@ describe("product mutation idempotency", () => {
     }, "biz");
     expect(secondBusinessRes.status).toBe(201);
     const secondBusinessId = secondBusinessRes.body.data.id as string;
+    await assignBusinessToProgram(secondSchoolId, secondBusinessId, assignedYearId, assignedProgramId);
     const approveSecond = await post(`/api/businesses/${secondBusinessId}/approve`, teacherToken, { note: "Approved for cross-target test" }, "approve");
     expect(approveSecond.status).toBe(200);
 

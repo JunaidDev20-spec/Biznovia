@@ -1,12 +1,7 @@
-import crypto from "crypto";
 import prisma from "../lib/prisma.js";
 import { notFound, forbidden, conflict, badRequest } from "../lib/errors.js";
 import { writeAuditTx } from "./audit.js";
 import type { Prisma, EnterpriseProgramStatus } from "@prisma/client";
-
-function hashToken(token: string): string {
-  return crypto.createHash("sha256").update(token).digest("hex");
-}
 
 function assertDateOrder(startDate: Date, endDate: Date) {
   if (endDate < startDate) {
@@ -449,81 +444,6 @@ export async function withdrawEnrollment(
       metadata: { programId, event: "WITHDRAWN", status: "WITHDRAWN" },
     });
     return updated;
-  });
-}
-
-export async function createProgramInvitation(
-  schoolId: string,
-  actorId: string,
-  programId: string,
-  data: { cohortId: string; teamId?: string; expiresInHours: number },
-) {
-  const program = await prisma.enterpriseProgram.findUnique({
-    where: { id_schoolId: { id: programId, schoolId } },
-    select: { id: true, status: true, academicYearId: true },
-  });
-  if (!program) throw notFound("Program not found");
-  if (program.status !== "ACTIVE") {
-    throw conflict("Only active programs accept invitations");
-  }
-
-  // Verify cohort belongs to school
-  const cohort = await prisma.cohort.findUnique({
-    where: { id_schoolId: { id: data.cohortId, schoolId } },
-    select: { id: true, name: true },
-  });
-  if (!cohort) throw notFound("Cohort not found");
-
-  // If teamId provided, verify it belongs to the same cohort + school
-  if (data.teamId) {
-    const team = await prisma.team.findUnique({
-      where: { id_schoolId: { id: data.teamId, schoolId } },
-      select: { id: true, name: true, cohortId: true },
-    });
-    if (!team) throw notFound("Team not found");
-    if (team.cohortId !== data.cohortId) {
-      throw badRequest("Team does not belong to this cohort");
-    }
-  }
-
-  const rawToken = crypto.randomBytes(32).toString("hex");
-  const expiresAt = new Date(Date.now() + data.expiresInHours * 60 * 60 * 1000);
-
-  return prisma.$transaction(async (tx) => {
-    const invitation = await tx.programInvitation.create({
-      data: {
-        schoolId,
-        programId,
-        cohortId: data.cohortId,
-        teamId: data.teamId ?? null,
-        createdById: actorId,
-        tokenHash: hashToken(rawToken),
-        expiresAt,
-      },
-      select: {
-        id: true,
-        programId: true,
-        cohortId: true,
-        teamId: true,
-        expiresAt: true,
-        createdAt: true,
-        redeemedAt: true,
-      },
-    });
-    await writeAuditTx(tx, {
-      schoolId,
-      actorId,
-      action: "CREATE",
-      entityType: "PROGRAM_INVITATION",
-      entityId: invitation.id,
-      metadata: {
-        programId,
-        cohortId: data.cohortId,
-        teamId: data.teamId ?? null,
-        expiresAt,
-      },
-    });
-    return { invitation, token: rawToken };
   });
 }
 

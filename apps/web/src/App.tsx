@@ -31,6 +31,9 @@ import AdminProposals from "./pages/admin/Proposals.tsx";
 import AdminConsent from "./pages/admin/Consent.tsx";
 import StudentBusinessPlan from "./pages/student/BusinessPlan.tsx";
 import StudentConsent from "./pages/student/Consent.tsx";
+import AdminStudents from "./pages/admin/Students.tsx";
+import TeacherStudents from "./pages/teacher/Students.tsx";
+import RegisterStudent from "./pages/RegisterStudent.tsx";
 
 function ProtectedLayout() {
   const { user, loading } = useAuth();
@@ -52,8 +55,10 @@ export default function App() {
             <Route path="/" element={<Home />} />
           </Route>
           <Route path="/login" element={<Login />} />
+          <Route path="/register/student" element={<RegisterStudent />} />
           <Route element={<ProtectedLayout />}>
             <Route path="/teacher" element={<TeacherDashboard />} />
+            <Route path="/teacher/students" element={<TeacherStudents />} />
             <Route path="/teacher/cohorts" element={<Cohorts />} />
             <Route path="/teacher/cohorts/:id" element={<CohortDetail />} />
             <Route path="/teacher/approvals" element={<Approvals />} />
@@ -62,6 +67,7 @@ export default function App() {
             <Route path="/teacher/programs" element={<TeacherPrograms />} />
             <Route path="/teacher/business-plans" element={<TeacherBusinessPlans />} />
             <Route path="/admin" element={<AdminDashboard />} />
+            <Route path="/admin/students" element={<AdminStudents />} />
             <Route path="/admin/academic-years" element={<AdminAcademicYears />} />
             <Route path="/admin/programs" element={<AdminPrograms />} />
             <Route path="/admin/programs/:id" element={<AdminProgramDetail />} />

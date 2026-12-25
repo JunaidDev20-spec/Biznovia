@@ -61,6 +61,11 @@ enum UserStatus {
   SUSPENDED
 }
 
+enum InstitutionStudentStatus {
+  ACTIVE
+  INACTIVE
+}
+
 enum BusinessStatus {
   PENDING
   APPROVED
@@ -158,6 +163,7 @@ model School {
   guardianConsentEvents     GuardianConsentEvent[]
   teacherProgramAssignments TeacherProgramAssignment[]
   programEnrollments        ProgramEnrollment[]
+  institutionStudents       InstitutionStudent[]
 }
 
 // ============================================================
@@ -203,12 +209,45 @@ model User {
   consentsVerified                 GuardianConsent[]          @relation("GuardianConsentVerifiedBy")
   consentsWithdrawn                GuardianConsent[]          @relation("GuardianConsentWithdrawnBy")
   guardianConsentEvents            GuardianConsentEvent[]
+  institutionStudent               InstitutionStudent?
 
   @@unique([schoolId, username])
   @@unique([schoolId, email])
   @@unique([id, schoolId])
   @@index([schoolId, role])
   @@index([schoolId, status])
+}
+
+// ============================================================
+// INSTITUTIONAL STUDENT ROSTER
+// One school-scoped student record exists before account activation.
+// userId is unique so a roster record links to at most one account.
+// ============================================================
+
+model InstitutionStudent {
+  id             String                   @id @default(uuid()) @db.Uuid
+  schoolId       String                   @db.Uuid
+  studentCode    String
+  studentCodeKey String
+  fullName       String
+  classGrade     String
+  section        String?
+  email          String?
+  status         InstitutionStudentStatus @default(ACTIVE)
+  userId         String?                  @db.Uuid
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school      School              @relation(fields: [schoolId], references: [id])
+  user        User?               @relation(fields: [userId, schoolId], references: [id, schoolId])
+  invitations ProgramInvitation[]
+
+  @@unique([schoolId, studentCodeKey])
+  @@unique([id, schoolId])
+  @@unique([userId, schoolId])
+  @@index([schoolId, status])
+  @@index([schoolId, classGrade])
 }
 
 // ============================================================
@@ -796,6 +835,7 @@ model ProgramEnrollment {
   withdrawnBy User?             @relation("ProgramEnrollmentWithdrawnBy", fields: [withdrawnById, schoolId], references: [id, schoolId])
 
   @@unique([id, schoolId])
+  @@unique([schoolId, programId, studentId])
   @@index([schoolId, programId, status])
   @@index([programId, studentId])
   @@index([studentId])
@@ -813,15 +853,22 @@ model ProgramInvitation {
   tokenHash   String    @unique
   expiresAt   DateTime
   redeemedAt  DateTime?
-  createdAt   DateTime  @default(now())
-  createdById String    @db.Uuid
-  teamId      String?   @db.Uuid
+  createdAt            DateTime  @default(now())
+  createdById          String    @db.Uuid
+  teamId               String?   @db.Uuid
+  institutionStudentId String?   @db.Uuid
+  revokedAt            DateTime?
+  // Set only while a roster invitation is unredeemed and unrevoked.
+  // Null for legacy invitations and for closed roster invitations, so
+  // PostgreSQL allows many closed rows while blocking a second open one.
+  openAuthorizationKey String?   @unique
 
-  school    School            @relation(fields: [schoolId], references: [id])
-  program   EnterpriseProgram @relation(fields: [programId, schoolId], references: [id, schoolId])
-  cohort    Cohort            @relation(fields: [cohortId, schoolId], references: [id, schoolId])
-  createdBy User              @relation(fields: [createdById, schoolId], references: [id, schoolId])
-  team      Team?             @relation(fields: [teamId, schoolId], references: [id, schoolId])
+  school             School              @relation(fields: [schoolId], references: [id])
+  program            EnterpriseProgram   @relation(fields: [programId, schoolId], references: [id, schoolId])
+  cohort             Cohort              @relation(fields: [cohortId, schoolId], references: [id, schoolId])
+  createdBy          User                @relation(fields: [createdById, schoolId], references: [id, schoolId])
+  team               Team?               @relation(fields: [teamId, schoolId], references: [id, schoolId])
+  institutionStudent InstitutionStudent? @relation(fields: [institutionStudentId, schoolId], references: [id, schoolId])
 
   // A program invitation establishes school, program, academic year (via the
   // program) and cohort/team context.  Teams from another school, cohort or
@@ -829,6 +876,7 @@ model ProgramInvitation {
   @@unique([id, schoolId])
   @@index([schoolId, programId])
   @@index([schoolId, cohortId])
+  @@index([schoolId, institutionStudentId])
   @@index([expiresAt])
 }
 

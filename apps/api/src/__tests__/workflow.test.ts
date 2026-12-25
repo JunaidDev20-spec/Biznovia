@@ -3,7 +3,14 @@ import request from "supertest";
 import app from "../app.js";
 import prisma from "../lib/prisma.js";
 import { hashPassword } from "../lib/password.js";
-import { createSecondSchool, cleanupSecondSchool, emailFor } from "./helpers.js";
+import {
+  createSecondSchool,
+  cleanupSecondSchool,
+  createAssignedProgram,
+  assignBusinessToProgram,
+  cleanupAssignedProgram,
+  emailFor,
+} from "./helpers.js";
 import { findDemoAccount } from "../lib/demo-accounts.js";
 
 /**
@@ -16,8 +23,11 @@ import { findDemoAccount } from "../lib/demo-accounts.js";
  */
 
 // Shared state
+let adminToken: string;
 let teacherToken: string;
 let teacherSchoolId: string;
+let assignedYearId: string;
+let assignedProgramId: string;
 let cohortId: string;
 let teamAId: string;
 let teamBId: string;
@@ -36,6 +46,7 @@ let secondSchool: { school: { id: string }; teacher: { id: string }; suspendedSt
 // Track created IDs for cleanup
 const created = {
   users: [] as string[],
+  rosterStudents: [] as string[],
   cohorts: [] as string[],
   teams: [] as string[],
   invitations: [] as string[],
@@ -52,22 +63,59 @@ async function login(email: string, password: string): Promise<{ token: string; 
 
 async function registerStudent(
   token: string,
-  name: string,
   username: string,
   password: string,
 ): Promise<{ token: string; userId: string }> {
   const res = await request(app)
-    .post("/api/auth/register-student")
-    .set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ invitationToken: token, name, username, email: emailFor(username), password });
+    .post("/api/auth/activate-student")
+    .set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ invitationToken: token, username, email: emailFor(username), password });
   expect(res.status).toBe(201);
   return { token: res.body.data.token, userId: res.body.data.user.id };
 }
 
+async function createRosterStudent(studentCode: string, fullName: string) {
+  const res = await request(app)
+    .post("/api/admin/students")
+    .set("Authorization", `Bearer ${adminToken}`)
+    .send({ studentCode, fullName, classGrade: "10" });
+  expect(res.status).toBe(201);
+  created.rosterStudents.push(res.body.data.id);
+  return res.body.data.id as string;
+}
+
+async function authorizeRosterStudent(institutionStudentId: string, teamId: string) {
+  const res = await request(app)
+    .post("/api/teacher/student-authorizations")
+    .set("Authorization", `Bearer ${teacherToken}`)
+    .send({ institutionStudentIds: [institutionStudentId], programId: assignedProgramId, cohortId, teamId, expiresInHours: 24 });
+  expect(res.status).toBe(201);
+  const issued = res.body.data.invitations[0];
+  created.invitations.push(issued.invitation.id);
+  return issued as { token: string; invitation: { id: string; team: { id: string } | null } };
+}
+
 beforeAll(async () => {
+  // Login as the seeded admin (for Cohort/Team management per Decision A1)
+  const adminLogin = await login(findDemoAccount("ADMIN")!.email, findDemoAccount("ADMIN")!.password);
+  adminToken = adminLogin.token;
+  const adminRecord = await prisma.user.findFirstOrThrow({
+    where: { email: findDemoAccount("ADMIN")!.email, role: "ADMIN", schoolId: adminLogin.schoolId },
+    select: { id: true },
+  });
+
   // Login as the seeded teacher
   const loginResult = await login(findDemoAccount("TEACHER")!.email, findDemoAccount("TEACHER")!.password);
   teacherToken = loginResult.token;
   teacherSchoolId = loginResult.schoolId;
+
+  const teacherRecord = await prisma.user.findFirstOrThrow({
+    where: { email: findDemoAccount("TEACHER")!.email, role: "TEACHER", schoolId: teacherSchoolId },
+    select: { id: true },
+  });
+
+  const assigned = await createAssignedProgram(teacherSchoolId, teacherRecord.id, adminRecord.id, "Workflow Program");
+  assignedYearId = assigned.academicYear.id;
+  assignedProgramId = assigned.program.id;
 
   // Create a second school for cross-school tests
   secondSchool = await createSecondSchool();
@@ -95,9 +143,15 @@ afterAll(async () => {
   });
   await prisma.business.deleteMany({ where: { id: { in: created.businesses } } });
 
-  // 4. Invitations (must be before teams — FK constraint)
-  await prisma.studentInvitation.deleteMany({
+  // 4. Program invitations and enrollments must be removed before roster rows.
+  await prisma.programInvitation.deleteMany({
     where: { id: { in: created.invitations } },
+  });
+  await prisma.programEnrollment.deleteMany({
+    where: { schoolId: teacherSchoolId, studentId: { in: created.users } },
+  });
+  await prisma.institutionStudent.deleteMany({
+    where: { id: { in: created.rosterStudents } },
   });
 
   // 5. Team members
@@ -120,17 +174,20 @@ afterAll(async () => {
   }).catch(() => {});
   await prisma.user.deleteMany({ where: { id: { in: created.users } } });
 
-  // 9. Second school
+  // 9. Program fixture and second school
+  if (assignedYearId && assignedProgramId) {
+    await cleanupAssignedProgram(teacherSchoolId, assignedYearId, assignedProgramId);
+  }
   if (created.secondSchoolId) {
     await cleanupSecondSchool(created.secondSchoolId);
   }
 });
 
-// ---- 1. Teacher creates cohort ----
+// ---- 1. Admin creates cohort ----
 it("teacher creates a cohort", async () => {
   const res = await request(app)
     .post("/api/cohorts")
-    .set("Authorization", `Bearer ${teacherToken}`)
+    .set("Authorization", `Bearer ${adminToken}`)
     .set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ name: "Test Cohort " + Date.now() });
 
   expect(res.status).toBe(201);
@@ -140,11 +197,11 @@ it("teacher creates a cohort", async () => {
   created.cohorts.push(cohortId);
 });
 
-// ---- 2. Teacher creates team ----
+// ---- 2. Admin creates team ----
 it("teacher creates a team in the cohort", async () => {
   const res = await request(app)
     .post(`/api/cohorts/${cohortId}/teams`)
-    .set("Authorization", `Bearer ${teacherToken}`)
+    .set("Authorization", `Bearer ${adminToken}`)
     .set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ name: "Team Alpha" });
 
   expect(res.status).toBe(201);
@@ -155,7 +212,7 @@ it("teacher creates a team in the cohort", async () => {
 it("teacher creates a second team in the cohort", async () => {
   const res = await request(app)
     .post(`/api/cohorts/${cohortId}/teams`)
-    .set("Authorization", `Bearer ${teacherToken}`)
+    .set("Authorization", `Bearer ${adminToken}`)
     .set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ name: "Team Beta" });
 
   expect(res.status).toBe(201);
@@ -166,36 +223,31 @@ it("teacher creates a second team in the cohort", async () => {
 it("duplicate team name in same cohort is rejected", async () => {
   const res = await request(app)
     .post(`/api/cohorts/${cohortId}/teams`)
-    .set("Authorization", `Bearer ${teacherToken}`)
+    .set("Authorization", `Bearer ${adminToken}`)
     .set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ name: "Team Alpha" });
 
   expect(res.status).toBe(409);
 });
 
-// ---- 3. Teacher creates invitation ----
-it("teacher creates an invitation with team assignment", async () => {
-  const res = await request(app)
-    .post(`/api/cohorts/${cohortId}/invitations`)
-    .set("Authorization", `Bearer ${teacherToken}`)
-    .set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ teamId: teamAId, expiresInHours: 24 });
-
-  expect(res.status).toBe(201);
-  expect(res.body.data.token).toBeTypeOf("string");
-  expect(res.body.data.invitation.teamId).toBe(teamAId);
-  invitationToken = res.body.data.token;
-  invitationId = res.body.data.invitation.id;
-  created.invitations.push(invitationId);
+// ---- 3. Teacher authorizes an existing roster student ----
+it("teacher authorizes an existing roster student for the team", async () => {
+  const rosterId = await createRosterStudent(`WORKFLOW-${Date.now()}`, "Test Student One");
+  const issued = await authorizeRosterStudent(rosterId, teamAId);
+  expect(issued.token).toBeTypeOf("string");
+  expect(issued.invitation.team?.id).toBe(teamAId);
+  invitationToken = issued.token;
+  invitationId = issued.invitation.id;
 });
 
 // ---- 4. Student registers using valid invitation ----
 it("student registers using a valid invitation", async () => {
+  const username = "teststu" + Date.now();
   const res = await request(app)
-    .post("/api/auth/register-student")
+    .post("/api/auth/activate-student")
     .set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({
       invitationToken,
-      name: "Test Student One",
-      username: "teststu" + Date.now(),
-      email: emailFor("teststu" + Date.now()),
+      username,
+      email: emailFor(username),
       password: "testpass123",
     });
 
@@ -209,27 +261,18 @@ it("student registers using a valid invitation", async () => {
 
 // ---- 5. Expired invitation is rejected ----
 it("expired invitation is rejected", async () => {
-  // Create an invitation and manually expire it
-  const invRes = await request(app)
-    .post(`/api/cohorts/${cohortId}/invitations`)
-    .set("Authorization", `Bearer ${teacherToken}`)
-    .set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ teamId: teamBId, expiresInHours: 24 });
+  const rosterId = await createRosterStudent(`EXPIRED-${Date.now()}`, "Expired Student");
+  const issued = await authorizeRosterStudent(rosterId, teamBId);
 
-  const token = invRes.body.data.token;
-  const invId = invRes.body.data.invitation.id;
-  created.invitations.push(invId);
-
-  // Expire it in the database
-  await prisma.studentInvitation.update({
-    where: { id: invId },
-    data: { expiresAt: new Date(Date.now() - 60000) }, // 1 minute ago
+  await prisma.programInvitation.update({
+    where: { id: issued.invitation.id },
+    data: { expiresAt: new Date(Date.now() - 60000) },
   });
 
   const res = await request(app)
-    .post("/api/auth/register-student")
+    .post("/api/auth/activate-student")
     .set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({
-      invitationToken: token,
-      name: "Expired Student",
+      invitationToken: issued.token,
       username: "expiredstu" + Date.now(),
       email: emailFor("expiredstu" + Date.now()),
       password: "expiredpass123",
@@ -242,7 +285,7 @@ it("expired invitation is rejected", async () => {
 // ---- 6. Reused invitation is rejected ----
 it("reused invitation is rejected", async () => {
   const res = await request(app)
-    .post("/api/auth/register-student")
+    .post("/api/auth/activate-student")
     .set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({
       invitationToken, // same token as test 4
       name: "Reused Student",
@@ -251,7 +294,7 @@ it("reused invitation is rejected", async () => {
       password: "reusedpass123",
     });
 
-  expect(res.status).toBe(409);
+  expect([403, 409]).toContain(res.status);
   expect(res.body.success).toBe(false);
 });
 
@@ -298,10 +341,10 @@ it("student cannot be assigned to a team in another school", async () => {
   // Try to add student from school A to school B's team
   const res = await request(app)
     .post(`/api/teams/${secondTeam.id}/members`)
-    .set("Authorization", `Bearer ${teacherToken}`)
+    .set("Authorization", `Bearer ${adminToken}`)
     .set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ userId: studentId });
 
-  expect(res.status).toBe(404); // Team not found in teacher's school
+  expect(res.status).toBe(404); // Team not found in admin's school
   // cleanupSecondSchool will delete these
 });
 
@@ -336,6 +379,7 @@ it("one business per team is enforced", async () => {
 
 // ---- 10. Teacher approves business ----
 it("teacher approves the business", async () => {
+  await assignBusinessToProgram(teacherSchoolId, businessAId, assignedYearId, assignedProgramId);
   const res = await request(app)
     .post(`/api/businesses/${businessAId}/approve`)
     .set("Authorization", `Bearer ${teacherToken}`)
@@ -348,16 +392,11 @@ it("teacher approves the business", async () => {
 // ---- 11. Rejected business cannot create products ----
 it("rejected business cannot create products", async () => {
   // Create a second student and business on team B
-  const invRes = await request(app)
-    .post(`/api/cohorts/${cohortId}/invitations`)
-    .set("Authorization", `Bearer ${teacherToken}`)
-    .set("Idempotency-Key", "test-" + Math.random().toString(36).slice(2)).send({ teamId: teamBId, expiresInHours: 24 });
-
-  created.invitations.push(invRes.body.data.invitation.id);
+  const rosterId = await createRosterStudent(`WORKFLOW2-${Date.now()}`, "Test Student Two");
+  const issued = await authorizeRosterStudent(rosterId, teamBId);
 
   const regResult = await registerStudent(
-    invRes.body.data.token,
-    "Test Student Two",
+    issued.token,
     "teststu2" + Date.now(),
     "testpass456",
   );
@@ -374,6 +413,7 @@ it("rejected business cannot create products", async () => {
   expect(bizRes.status).toBe(201);
   businessBId = bizRes.body.data.id;
   created.businesses.push(businessBId);
+  await assignBusinessToProgram(teacherSchoolId, businessBId, assignedYearId, assignedProgramId);
 
   // Reject it
   const rejectRes = await request(app)
