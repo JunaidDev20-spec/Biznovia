@@ -3,6 +3,7 @@ import crypto from "crypto";
 import request from "supertest";
 import app from "../app.js";
 import prisma from "../lib/prisma.js";
+import { hashPassword } from "../lib/password.js";
 import {
   cleanupSecondSchool,
   createAssignedProgram,
@@ -92,12 +93,45 @@ describe("institution student roster and activation", () => {
     await cleanupSecondSchool(schoolBId);
   });
 
+  it("returns the institution roster list response contract to admins", async () => {
+    const studentCode = `LIST-${Date.now()}`;
+    await createRosterRecord(studentCode);
+    await createRosterRecord(`${studentCode}-2`);
+    const response = await request(app)
+      .get("/api/admin/students?page=2&pageSize=1")
+      .set("Authorization", `Bearer ${adminAToken}`);
+
+    expect(response.status).toBe(200);
+    expect(Array.isArray(response.body.data)).toBe(false);
+    expect(response.body.data).toEqual(expect.objectContaining({
+      students: [expect.objectContaining({ studentCode: expect.any(String) })],
+      total: 2,
+    }));
+  });
+
   it("allows an admin to create a roster record but denies cross-school and teacher mutation", async () => {
     const created = await request(app)
       .post("/api/admin/students")
       .set("Authorization", `Bearer ${adminAToken}`)
       .send({ studentCode: `ID-${Date.now()}`, fullName: "Roster Student", classGrade: "10", section: "A" });
     expect(created.status).toBe(201);
+
+    const updated = await request(app)
+      .patch(`/api/admin/students/${created.body.data.id}`)
+      .set("Authorization", `Bearer ${adminAToken}`)
+      .send({ fullName: "Updated Roster Student", classGrade: "11", email: "updated@example.test" });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data).toEqual(expect.objectContaining({
+      fullName: "Updated Roster Student",
+      classGrade: "11",
+      email: "updated@example.test",
+    }));
+
+    const crossSchoolUpdate = await request(app)
+      .patch(`/api/admin/students/${created.body.data.id}`)
+      .set("Authorization", `Bearer ${adminBToken}`)
+      .send({ fullName: "Cross-school mutation" });
+    expect(crossSchoolUpdate.status).toBe(404);
 
     const duplicate = await request(app)
       .post("/api/admin/students")
@@ -115,6 +149,64 @@ describe("institution student roster and activation", () => {
       .get(`/api/admin/students/${created.body.data.id}`)
       .set("Authorization", `Bearer ${adminBToken}`);
     expect(crossSchool.status).toBe(404);
+  });
+
+  it("counts active institution roster records and active-year programs on the dashboard", async () => {
+    const rosterStudent = await createRosterRecord(`DASH-${Date.now()}`);
+    const deactivate = await request(app)
+      .patch(`/api/admin/students/${rosterStudent}`)
+      .set("Authorization", `Bearer ${adminAToken}`)
+      .send({ status: "INACTIVE" });
+    expect(deactivate.status).toBe(200);
+
+    const [activeStudents, activeTeachers, activeYear] = await Promise.all([
+      prisma.institutionStudent.count({ where: { schoolId: schoolAId, status: "ACTIVE" } }),
+      prisma.user.count({ where: { schoolId: schoolAId, role: "TEACHER", status: "ACTIVE" } }),
+      prisma.academicYear.findFirst({ where: { schoolId: schoolAId, status: "ACTIVE" }, select: { id: true } }),
+    ]);
+    const activeYearPrograms = activeYear
+      ? await prisma.enterpriseProgram.count({ where: { schoolId: schoolAId, academicYearId: activeYear.id, status: "ACTIVE" } })
+      : 0;
+    const response = await request(app)
+      .get("/api/admin/dashboard")
+      .set("Authorization", `Bearer ${adminAToken}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual(expect.objectContaining({
+      students: activeStudents,
+      teachers: activeTeachers,
+      activePrograms: activeYearPrograms,
+    }));
+  });
+
+  it("denies program enrollment to an active student account without an active roster record", async () => {
+    const username = `unrostered_${Date.now()}`;
+    const student = await prisma.user.create({
+      data: {
+        schoolId: schoolAId,
+        name: "Unrostered Student",
+        username,
+        email: emailFor(username),
+        passwordHash: hashPassword("studentPassword123"),
+        role: "STUDENT",
+      },
+      select: { id: true },
+    });
+    const listedStudents = await request(app)
+      .get(`/api/admin/programs/${programId}/students`)
+      .set("Authorization", `Bearer ${adminAToken}`);
+    const response = await request(app)
+      .post(`/api/admin/programs/${programId}/enrollments`)
+      .set("Authorization", `Bearer ${adminAToken}`)
+      .send({ studentId: student.id });
+
+    expect(listedStudents.status).toBe(200);
+    expect(listedStudents.body.data.some((candidate: { id: string }) => candidate.id === student.id)).toBe(false);
+    expect(response.status).toBe(403);
+    expect(response.body.error.message).toMatch(/active institution roster record/);
+    expect(await prisma.programEnrollment.count({
+      where: { schoolId: schoolAId, programId, studentId: student.id },
+    })).toBe(0);
   });
 
   it("authorizes only assigned programs and matching cohort teams", async () => {

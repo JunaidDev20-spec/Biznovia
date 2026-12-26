@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../../lib/api.ts";
 import { formatDate } from "../../lib/format.ts";
 import {
-  PageHeader, Card, CardHeader, Button, Select, Spinner, ErrorBanner, EmptyState, Section, Badge,
+  PageHeader, Card, CardHeader, Button, Input, Textarea, Select, Spinner, ErrorBanner, EmptyState, Section, Badge,
 } from "../../components/ui.tsx";
 
 interface Program {
@@ -33,6 +33,15 @@ export default function ProgramDetail() {
   const [error, setError] = useState("");
   const [teacherId, setTeacherId] = useState("");
   const [studentId, setStudentId] = useState("");
+  const [editingProgram, setEditingProgram] = useState(false);
+  const [programName, setProgramName] = useState("");
+  const [programDescription, setProgramDescription] = useState("");
+  const [programStartDate, setProgramStartDate] = useState("");
+  const [programEndDate, setProgramEndDate] = useState("");
+  const [participationRules, setParticipationRules] = useState("");
+  const [schoolPolicy, setSchoolPolicy] = useState("");
+  const [requireGuardianConsent, setRequireGuardianConsent] = useState(true);
+  const [savingProgram, setSavingProgram] = useState(false);
 
   const load = useCallback(() => {
     if (!id) return;
@@ -61,10 +70,10 @@ export default function ProgramDetail() {
     } catch (err) { setError(err instanceof Error ? err.message : "Failed to assign teacher"); }
   };
 
-  const remove = async (assignmentId: string) => {
+  const remove = async (teacherId: string) => {
     setError("");
     try {
-      await api.delete(`/api/admin/programs/${id}/assignments/${assignmentId}`);
+      await api.delete(`/api/admin/programs/${id}/assignments/${teacherId}`);
       load();
     } catch (err) { setError(err instanceof Error ? err.message : "Failed to remove assignment"); }
   };
@@ -84,6 +93,50 @@ export default function ProgramDetail() {
       await api.post(`/api/admin/programs/${id}/enrollments/${enrollmentId}/withdraw`);
       load();
     } catch (err) { setError(err instanceof Error ? err.message : "Failed to withdraw enrollment"); }
+  };
+
+  const beginProgramEdit = () => {
+    if (!program) return;
+    setProgramName(program.name);
+    setProgramDescription(program.description ?? "");
+    setProgramStartDate(new Date(program.startDate).toISOString().slice(0, 10));
+    setProgramEndDate(new Date(program.endDate).toISOString().slice(0, 10));
+    setParticipationRules(program.participationRules ?? "");
+    setSchoolPolicy(program.schoolPolicy ?? "");
+    setRequireGuardianConsent(program.requireGuardianConsent);
+    setEditingProgram(true);
+    setError("");
+  };
+
+  const saveProgram = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!program) return;
+    const startDate = new Date(`${programStartDate}T00:00:00.000Z`);
+    const endDate = new Date(`${programEndDate}T00:00:00.000Z`);
+    if (!Number.isFinite(startDate.getTime()) || !Number.isFinite(endDate.getTime()) || endDate < startDate) {
+      setError("Enter a valid program date range; the end date must be on or after the start date.");
+      return;
+    }
+
+    setSavingProgram(true);
+    setError("");
+    try {
+      await api.patch(`/api/admin/programs/${id}`, {
+        name: programName.trim(),
+        description: programDescription.trim(),
+        startDate: startDate.toISOString(),
+        endDate: endDate.toISOString(),
+        participationRules: participationRules.trim(),
+        schoolPolicy: schoolPolicy.trim(),
+        requireGuardianConsent,
+      });
+      setEditingProgram(false);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update program");
+    } finally {
+      setSavingProgram(false);
+    }
   };
 
   if (loading) return <Spinner className="mt-20" size="lg" />;
@@ -128,7 +181,7 @@ export default function ProgramDetail() {
                         <span className="text-text-primary">{a.teacher.name}</span>
                         <span className="text-[11px] text-text-muted">@{a.teacher.username}</span>
                       </div>
-                      <Button size="sm" variant="outline" onClick={() => void remove(a.id)}>Remove</Button>
+                      <Button size="sm" variant="outline" onClick={() => void remove(a.teacher.id)}>Remove</Button>
                     </li>
                   ))}
                 </ul>
@@ -144,7 +197,7 @@ export default function ProgramDetail() {
               <div className="flex gap-2">
                 <Select value={studentId} onChange={(e) => setStudentId(e.target.value)} className="flex-1">
                   <option value="">Select student</option>
-                  {students.filter((s) => !activeEnrollments.some((e) => e.student.id === s.id)).map((s) => <option key={s.id} value={s.id}>{s.name} (@{s.username})</option>)}
+                  {students.filter((s) => !enrollments.some((e) => e.student.id === s.id)).map((s) => <option key={s.id} value={s.id}>{s.name} (@{s.username})</option>)}
                 </Select>
                 <Button onClick={() => void enroll()} disabled={!studentId}>Enroll</Button>
               </div>
@@ -179,25 +232,49 @@ export default function ProgramDetail() {
 
         <Section title="Program settings" description="Configuration details." className="lg:col-span-12">
           <Card>
-            <CardHeader title="Configuration" />
-            <div className="grid gap-4 p-4 text-sm md:grid-cols-2">
-              <div className="col-span-2">
-                <p className="text-text-muted">Description</p>
-                <p className="mt-1 text-text-primary">{program.description || "—"}</p>
+            <CardHeader
+              title="Configuration"
+              action={!editingProgram && program.status !== "ARCHIVED" && <Button size="sm" variant="outline" onClick={beginProgramEdit}>Edit settings</Button>}
+            />
+            {editingProgram ? (
+              <form className="space-y-4 p-4" onSubmit={(event) => void saveProgram(event)}>
+                <Input label="Program name" value={programName} onChange={(event) => setProgramName(event.target.value)} required />
+                <Textarea label="Description" value={programDescription} onChange={(event) => setProgramDescription(event.target.value)} rows={2} />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Input label="Start date" type="date" value={programStartDate} onChange={(event) => setProgramStartDate(event.target.value)} required />
+                  <Input label="End date" type="date" value={programEndDate} onChange={(event) => setProgramEndDate(event.target.value)} required />
+                </div>
+                <Textarea label="Participation rules" value={participationRules} onChange={(event) => setParticipationRules(event.target.value)} rows={2} />
+                <Textarea label="School policy" value={schoolPolicy} onChange={(event) => setSchoolPolicy(event.target.value)} rows={2} />
+                <label className="flex items-center gap-2 text-sm text-text-secondary">
+                  <input type="checkbox" checked={requireGuardianConsent} onChange={(event) => setRequireGuardianConsent(event.target.checked)} />
+                  Require verified guardian consent before submission
+                </label>
+                <div className="flex gap-2">
+                  <Button type="submit" disabled={savingProgram}>{savingProgram ? "Saving…" : "Save settings"}</Button>
+                  <Button type="button" variant="outline" disabled={savingProgram} onClick={() => setEditingProgram(false)}>Cancel</Button>
+                </div>
+              </form>
+            ) : (
+              <div className="grid gap-4 p-4 text-sm md:grid-cols-2">
+                <div className="col-span-2">
+                  <p className="text-text-muted">Description</p>
+                  <p className="mt-1 text-text-primary">{program.description || "—"}</p>
+                </div>
+                <div>
+                  <p className="text-text-muted">Guardian consent</p>
+                  <p className="mt-1 text-text-primary">{program.requireGuardianConsent ? "Required" : "Not required"}</p>
+                </div>
+                <div className="col-span-2">
+                  <p className="text-text-muted">Participation rules</p>
+                  <p className="mt-1 text-text-primary">{program.participationRules || "—"}</p>
+                </div>
+                <div className="col-span-2">
+                  <p className="text-text-muted">School policy</p>
+                  <p className="mt-1 text-text-primary">{program.schoolPolicy || "—"}</p>
+                </div>
               </div>
-              <div>
-                <p className="text-text-muted">Guardian consent</p>
-                <p className="mt-1 text-text-primary">{program.requireGuardianConsent ? "Required" : "Not required"}</p>
-              </div>
-              <div className="col-span-2">
-                <p className="text-text-muted">Participation rules</p>
-                <p className="mt-1 text-text-primary">{program.participationRules || "—"}</p>
-              </div>
-              <div className="col-span-2">
-                <p className="text-text-muted">School policy</p>
-                <p className="mt-1 text-text-primary">{program.schoolPolicy || "—"}</p>
-              </div>
-            </div>
+            )}
           </Card>
         </Section>
       </div>

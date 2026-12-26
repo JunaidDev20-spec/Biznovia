@@ -6,7 +6,7 @@ import {
 } from "../../components/ui.tsx";
 
 interface Program { id: string; name: string }
-interface Student { id: string; name: string; username: string }
+interface Enrollment { id: string; status: string; student: { id: string; name: string; username: string } }
 
 interface ConsentEvent { id: string; event: string; occurredAt: string; note: string | null }
 interface Consent {
@@ -113,7 +113,7 @@ function ConsentRow({ consent, reload }: { consent: Consent; reload: () => void 
 export default function AdminConsent() {
   const [consents, setConsents] = useState<Consent[]>([]);
   const [programs, setPrograms] = useState<Program[]>([]);
-  const [students, setStudents] = useState<Student[]>([]);
+  const [enrollmentData, setEnrollmentData] = useState<{ programId: string; enrollments: Enrollment[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [formError, setFormError] = useState("");
@@ -122,17 +122,17 @@ export default function AdminConsent() {
   const [studentId, setStudentId] = useState("");
   const [purpose, setPurpose] = useState("");
   const [policyVersion, setPolicyVersion] = useState("");
+  const enrollments = enrollmentData?.programId === programId ? enrollmentData.enrollments : [];
+  const loadingEnrollments = Boolean(programId && enrollmentData?.programId !== programId);
 
   const load = () => {
     Promise.all([
       api.get<Consent[]>("/api/consent"),
       api.get<Program[]>("/api/admin/programs"),
-      api.get<Student[]>("/api/admin/students"),
     ])
-      .then(([c, p, s]) => {
+      .then(([c, p]) => {
         setConsents(c);
         setPrograms(p);
-        setStudents(s);
         setProgramId((prev) => prev || p[0]?.id || "");
       })
       .catch((e: Error) => setError(e.message))
@@ -140,6 +140,27 @@ export default function AdminConsent() {
   };
 
   useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    if (!programId) return;
+
+    let active = true;
+    api.get<Enrollment[]>(`/api/admin/programs/${programId}/enrollments`)
+      .then((items) => {
+        if (active) {
+          setEnrollmentData({
+            programId,
+            enrollments: items.filter((enrollment) => enrollment.status === "ACTIVE"),
+          });
+          setError("");
+        }
+      })
+      .catch((err: Error) => {
+        if (active) setError(err.message);
+      });
+
+    return () => { active = false; };
+  }, [programId]);
 
   const record = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -188,19 +209,19 @@ export default function AdminConsent() {
         <Card>
           <form onSubmit={record} className="p-4 md:p-5 space-y-4">
             <div className="grid gap-4 md:grid-cols-4">
-              <Select label="Program" value={programId} onChange={(e) => setProgramId(e.target.value)} required>
+              <Select label="Program" value={programId} onChange={(e) => { setProgramId(e.target.value); setStudentId(""); }} required>
                 {programs.map((program) => <option key={program.id} value={program.id}>{program.name}</option>)}
               </Select>
-              <Select label="Student" value={studentId} onChange={(e) => setStudentId(e.target.value)} required>
+              <Select label="Actively enrolled student" value={studentId} onChange={(e) => setStudentId(e.target.value)} required disabled={!programId || loadingEnrollments || enrollments.length === 0}>
                 <option value="">Select student</option>
-                {students.map((student) => <option key={student.id} value={student.id}>{student.name} (@{student.username})</option>)}
+                {enrollments.map(({ student }) => <option key={student.id} value={student.id}>{student.name} (@{student.username})</option>)}
               </Select>
               <Input label="Purpose" value={purpose} onChange={(e) => setPurpose(e.target.value)} required />
               <Input label="Policy version" value={policyVersion} onChange={(e) => setPolicyVersion(e.target.value)} required />
             </div>
             {formError && <ErrorBanner message={formError} />}
             <div className="flex justify-end pt-2">
-              <Button type="submit" disabled={saving} className="w-full md:w-auto min-w-[160px]">{saving ? "Recording…" : "Record consent"}</Button>
+              <Button type="submit" disabled={saving || !programId || !studentId} className="w-full md:w-auto min-w-[160px]">{saving ? "Recording…" : "Record consent"}</Button>
             </div>
           </form>
         </Card>

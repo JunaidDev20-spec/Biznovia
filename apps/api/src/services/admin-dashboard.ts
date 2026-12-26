@@ -2,10 +2,8 @@ import prisma from "../lib/prisma.js";
 
 export async function getAdminDashboard(schoolId: string) {
   const [
-    students,
     teachers,
     activeAcademicYear,
-    activePrograms,
     teams,
     registeredBusinesses,
     pendingProposals,
@@ -18,13 +16,11 @@ export async function getAdminDashboard(schoolId: string) {
     submittedPlans,
     changeRequestedPlans,
   ] = await Promise.all([
-    prisma.user.count({ where: { schoolId, role: "STUDENT" } }),
-    prisma.user.count({ where: { schoolId, role: "TEACHER" } }),
+    prisma.user.count({ where: { schoolId, role: "TEACHER", status: "ACTIVE" } }),
     prisma.academicYear.findFirst({
       where: { schoolId, status: "ACTIVE" },
       select: { id: true, name: true, startDate: true, endDate: true },
     }),
-    prisma.enterpriseProgram.count({ where: { schoolId, status: "ACTIVE" } }),
     prisma.team.count({ where: { schoolId } }),
     prisma.business.count({ where: { schoolId } }),
     prisma.businessPlan.count({ where: { schoolId, status: "SUBMITTED" } }),
@@ -36,6 +32,15 @@ export async function getAdminDashboard(schoolId: string) {
     prisma.businessPlan.count({ where: { schoolId, status: "DRAFT" } }),
     prisma.businessPlan.count({ where: { schoolId, status: "SUBMITTED" } }),
     prisma.businessPlan.count({ where: { schoolId, status: "CHANGES_REQUESTED" } }),
+  ]);
+
+  const [students, activePrograms] = await Promise.all([
+    prisma.institutionStudent.count({ where: { schoolId, status: "ACTIVE" } }),
+    activeAcademicYear
+      ? prisma.enterpriseProgram.count({
+          where: { schoolId, academicYearId: activeAcademicYear.id, status: "ACTIVE" },
+        })
+      : 0,
   ]);
 
   return {

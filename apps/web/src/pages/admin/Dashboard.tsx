@@ -516,7 +516,7 @@ export default function AdminDashboard() {
         <KpiCard
           label="Teachers"
           value={data.teachers}
-          descriptor="Currently assigned"
+          descriptor="Active teacher accounts"
           iconPath="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2M12 11a4 4 0 100-8 4 4 0 000 8z"
           iconColor="text-sky-600"
         />

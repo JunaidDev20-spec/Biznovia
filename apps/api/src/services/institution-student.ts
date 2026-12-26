@@ -72,6 +72,8 @@ export async function listInstitutionStudents(
     activation?: "activated" | "pending";
     classGrade?: string;
     section?: string;
+    page?: number;
+    pageSize?: number;
   },
 ) {
   const where: Prisma.InstitutionStudentWhereInput = { schoolId };
@@ -93,8 +95,9 @@ export async function listInstitutionStudents(
     prisma.institutionStudent.findMany({
       where,
       select: studentSelect,
-      orderBy: [{ classGrade: "asc" }, { fullName: "asc" }],
-      take: 500,
+      orderBy: [{ classGrade: "asc" }, { fullName: "asc" }, { id: "asc" }],
+      skip: ((filters.page ?? 1) - 1) * (filters.pageSize ?? 100),
+      take: filters.pageSize ?? 100,
     }),
     prisma.institutionStudent.count({ where }),
   ]);
