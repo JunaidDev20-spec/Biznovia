@@ -177,6 +177,19 @@ export async function updateProgram(
   });
   if (!program) throw notFound("Program not found");
   if (program.status === "ARCHIVED") throw conflict("Archived programs cannot be edited");
+  if (data.name && data.name !== program.name) {
+    const duplicate = await prisma.enterpriseProgram.findUnique({
+      where: {
+        schoolId_academicYearId_name: {
+          schoolId,
+          academicYearId: program.academicYearId,
+          name: data.name,
+        },
+      },
+      select: { id: true },
+    });
+    if (duplicate) throw conflict("A program with this name already exists in this academic year");
+  }
 
   const startDate = data.startDate ? new Date(data.startDate) : program.startDate;
   const endDate = data.endDate ? new Date(data.endDate) : program.endDate;
@@ -347,7 +360,12 @@ export async function unassignTeacher(
 
 export async function listStudents(schoolId: string) {
   return prisma.user.findMany({
-    where: { schoolId, role: "STUDENT", status: "ACTIVE" },
+    where: {
+      schoolId,
+      role: "STUDENT",
+      status: "ACTIVE",
+      institutionStudent: { is: { status: "ACTIVE" } },
+    },
     select: { id: true, name: true, username: true },
     orderBy: { name: "asc" },
   });
@@ -393,11 +411,19 @@ export async function enrollStudent(
   if (student.role !== "STUDENT") throw badRequest("Only students can be enrolled");
   if (student.status !== "ACTIVE") throw conflict("This student is not active");
 
-  const active = await prisma.programEnrollment.findFirst({
-    where: { schoolId, programId, studentId, status: "ACTIVE" },
+  const rosterRecord = await prisma.institutionStudent.findFirst({
+    where: { schoolId, userId: studentId, status: "ACTIVE" },
     select: { id: true },
   });
-  if (active) throw conflict("Student is already enrolled in this program");
+  if (!rosterRecord) {
+    throw forbidden("Student must have an active institution roster record before enrollment");
+  }
+
+  const existingEnrollment = await prisma.programEnrollment.findFirst({
+    where: { schoolId, programId, studentId },
+    select: { id: true },
+  });
+  if (existingEnrollment) throw conflict("Student already has an enrollment record for this program");
 
   return prisma.$transaction(async (tx) => {
     const enrollment = await tx.programEnrollment.create({

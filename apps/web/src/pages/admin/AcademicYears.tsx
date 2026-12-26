@@ -39,6 +39,7 @@ export default function AcademicYears() {
   const [formError, setFormError] = useState("");
   const [saving, setSaving]     = useState(false);
   const [activatingId, setActivatingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   // Form state
   const [name, setName]           = useState("");
@@ -57,21 +58,51 @@ export default function AcademicYears() {
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
+    const start = new Date(`${startDate}T00:00:00.000Z`);
+    const end = new Date(`${endDate}T00:00:00.000Z`);
+    if (!startDate || !endDate || !Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) {
+      setFormError("Enter valid start and end dates");
+      return;
+    }
+    if (end < start) {
+      setFormError("End date must be on or after start date");
+      return;
+    }
     setSaving(true);
     setFormError("");
     try {
-      await api.post("/api/admin/academic-years", {
+      const payload = {
         name: name.trim(),
-        startDate: new Date(startDate).toISOString(),
-        endDate:   new Date(endDate).toISOString(),
-      });
+        startDate: start.toISOString(),
+        endDate: end.toISOString(),
+      };
+      if (editingId) {
+        await api.patch(`/api/admin/academic-years/${editingId}`, payload);
+      } else {
+        await api.post("/api/admin/academic-years", payload);
+      }
       setName(""); setStartDate(""); setEndDate("");
+      setEditingId(null);
       load();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Failed to create academic year");
     } finally {
       setSaving(false);
     }
+  };
+
+  const edit = (year: AcademicYear) => {
+    setEditingId(year.id);
+    setName(year.name);
+    setStartDate(new Date(year.startDate).toISOString().slice(0, 10));
+    setEndDate(new Date(year.endDate).toISOString().slice(0, 10));
+    setFormError("");
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setName(""); setStartDate(""); setEndDate("");
+    setFormError("");
   };
 
   const activate = async (id: string) => {
@@ -135,6 +166,7 @@ export default function AcademicYears() {
                       </span>
                     </div>
                   </div>
+                  <Button size="sm" variant="outline" onClick={() => edit(activeYear)}>Edit</Button>
                 </div>
               </div>
             </Card>
@@ -203,6 +235,7 @@ export default function AcademicYears() {
                             )}
                           </Button>
                         )}
+                        <Button size="sm" variant="outline" onClick={() => edit(year)}>Edit</Button>
                       </div>
                     );
                   })}
@@ -215,7 +248,7 @@ export default function AcademicYears() {
         {/* ── Create form ────────────────────────────────────────────────── */}
         <div>
           <Card className="p-5">
-            <h2 className="text-card-heading mb-4">Create academic year</h2>
+            <h2 className="text-card-heading mb-4">{editingId ? "Edit academic year" : "Create academic year"}</h2>
             <form onSubmit={create} className="space-y-4">
               <Input
                 label="Name"
@@ -251,11 +284,16 @@ export default function AcademicYears() {
                 className="w-full"
               >
                 {saving ? (
-                  <><Spinner size="sm" /> Creating…</>
+                  <><Spinner size="sm" /> {editingId ? "Saving…" : "Creating…"}</>
                 ) : (
-                  <><Icon path="M12 5v14M5 12h14" size={14} /> Create year</>
+                  <><Icon path={editingId ? "M5 13l4 4L19 7" : "M12 5v14M5 12h14"} size={14} /> {editingId ? "Save changes" : "Create year"}</>
                 )}
               </Button>
+              {editingId && (
+                <Button type="button" variant="outline" className="w-full" onClick={cancelEdit} disabled={saving}>
+                  Cancel edit
+                </Button>
+              )}
             </form>
 
             {/* Help text */}

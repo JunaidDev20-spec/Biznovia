@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { api } from "../../lib/api.ts";
 import { formatDate, formatPaise } from "../../lib/format.ts";
 import {
@@ -19,6 +18,15 @@ interface Plan {
   business: { id: string; name: string; status: string } | null;
   estimatedInvestmentPaise: number | null;
   expectedRevenuePaise: number | null;
+  description: string | null;
+  productOrService: string;
+  targetCustomers: string;
+  problemNeed: string;
+  valueProposition: string;
+  expectedSellingPricePaise: number | null;
+  estimatedCostPaise: number | null;
+  objectives: string;
+  teamResponsibilities: string;
 }
 
 function statusConfig(status: string) {
@@ -36,6 +44,7 @@ export default function AdminProposals() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [selectedPlan, setSelectedPlan] = useState<Plan | null>(null);
 
   useEffect(() => {
     api.get<Plan[]>("/api/business-plans")
@@ -82,7 +91,7 @@ export default function AdminProposals() {
           size="compact"
         />
       ) : (
-        <Section title="Review queue" description={`${plans.length} plan${plans.length !== 1 ? "s" : ""} requiring institutional attention.`}>
+        <Section title="Institution-wide plans" description={`${plans.length} plan${plans.length !== 1 ? "s" : ""} visible across this institution. Reviews remain teacher-led.`}>
           <Card>
             <CardHeader title={`${plans.length} plan${plans.length !== 1 ? "s" : ""}`} />
             <div className="overflow-x-auto">
@@ -121,7 +130,16 @@ export default function AdminProposals() {
                         <Td align="right" className="text-table font-tabular">
                           {plan.expectedRevenuePaise != null ? formatPaise(plan.expectedRevenuePaise) : "—"}
                         </Td>
-                        <Td align="right"><Link to="/admin/proposals"><Button size="sm" variant="outline">Review</Button></Link></Td>
+                        <Td align="right">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            aria-expanded={selectedPlan?.id === plan.id}
+                            onClick={() => setSelectedPlan((current) => current?.id === plan.id ? null : plan)}
+                          >
+                            {selectedPlan?.id === plan.id ? "Hide" : "View"}
+                          </Button>
+                        </Td>
                       </Tr>
                     );
                   })}
@@ -129,6 +147,44 @@ export default function AdminProposals() {
               </table>
             </div>
           </Card>
+          {selectedPlan && (
+            <Card className="mt-4 p-5" aria-live="polite">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h3 className="text-base font-semibold text-text-primary">{selectedPlan.name}</h3>
+                  <p className="mt-1 text-xs text-text-muted">
+                    {selectedPlan.student.name} · {selectedPlan.program.name} · {statusConfig(selectedPlan.status).label}
+                  </p>
+                </div>
+                <Badge color="slate">Administrative view only</Badge>
+              </div>
+              <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-2">
+                <div><dt className="text-text-muted">Description</dt><dd className="mt-1">{selectedPlan.description || "—"}</dd></div>
+                <div><dt className="text-text-muted">Product or service</dt><dd className="mt-1">{selectedPlan.productOrService}</dd></div>
+                <div><dt className="text-text-muted">Target customers</dt><dd className="mt-1">{selectedPlan.targetCustomers}</dd></div>
+                <div><dt className="text-text-muted">Problem or need</dt><dd className="mt-1">{selectedPlan.problemNeed}</dd></div>
+                <div><dt className="text-text-muted">Value proposition</dt><dd className="mt-1">{selectedPlan.valueProposition}</dd></div>
+                <div><dt className="text-text-muted">Objectives</dt><dd className="mt-1">{selectedPlan.objectives}</dd></div>
+                <div><dt className="text-text-muted">Team responsibilities</dt><dd className="mt-1">{selectedPlan.teamResponsibilities}</dd></div>
+                <div>
+                  <dt className="text-text-muted">Price / cost / revenue</dt>
+                  <dd className="mt-1">
+                    {selectedPlan.expectedSellingPricePaise != null ? formatPaise(selectedPlan.expectedSellingPricePaise) : "—"}
+                    {" / "}
+                    {selectedPlan.estimatedCostPaise != null ? formatPaise(selectedPlan.estimatedCostPaise) : "—"}
+                    {" / "}
+                    {selectedPlan.expectedRevenuePaise != null ? formatPaise(selectedPlan.expectedRevenuePaise) : "—"}
+                  </dd>
+                </div>
+                {selectedPlan.feedback && (
+                  <div className="sm:col-span-2"><dt className="text-text-muted">Teacher feedback</dt><dd className="mt-1">{selectedPlan.feedback}</dd></div>
+                )}
+              </dl>
+              <p className="mt-4 border-t border-border-light pt-3 text-xs text-text-muted">
+                Institution administrators can inspect plans; assigned teachers retain review and decision permissions.
+              </p>
+            </Card>
+          )}
         </Section>
       )}
     </div>

@@ -18,6 +18,11 @@ router.get("/students/template", (_req, res) => {
 
 router.get("/students", async (req, res, next) => {
   try {
+    const page = Number(req.query.page ?? 1);
+    const pageSize = Number(req.query.pageSize ?? 100);
+    if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+      return failure(res, "Page must be a positive integer and page size must be between 1 and 100", 400);
+    }
     const activation = req.query.activation === "activated" || req.query.activation === "pending"
       ? req.query.activation
       : undefined;
@@ -30,6 +35,8 @@ router.get("/students", async (req, res, next) => {
       activation,
       classGrade: typeof req.query.classGrade === "string" ? req.query.classGrade.trim() : undefined,
       section: typeof req.query.section === "string" ? req.query.section.trim() : undefined,
+      page,
+      pageSize,
     });
     return success(res, result);
   } catch (err) {
