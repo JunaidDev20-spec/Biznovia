@@ -40,3 +40,21 @@ export const activateStudentSchema = z.object({
 });
 
 export type ActivateStudentInput = z.infer<typeof activateStudentSchema>;
+
+export const inviteTeacherSchema = z.object({
+  name: z.string().trim().min(1).max(128),
+  email: emailField,
+  expiresInHours: z.number().int().min(1).max(720).default(168),
+});
+
+export type InviteTeacherInput = z.infer<typeof inviteTeacherSchema>;
+
+export const activateTeacherSchema = z.object({
+  invitationToken: z.string().trim().min(1).max(256),
+  username: z.string().trim().min(3).max(64).regex(/^[a-z0-9_]+$/, {
+    message: "Username may only contain lowercase letters, numbers and underscores",
+  }),
+  password: z.string().min(8).max(128),
+});
+
+export type ActivateTeacherInput = z.infer<typeof activateTeacherSchema>;

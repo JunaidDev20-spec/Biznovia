@@ -518,24 +518,28 @@ export async function activateRosterStudent(input: {
       if (roster.status !== "ACTIVE") throw conflict("This student record is not active");
       if (roster.userId) throw conflict("This student record is already linked to an account");
 
-      const existingUsername = await tx.user.findUnique({
-        where: { schoolId_username: { schoolId: invitation.schoolId, username: input.username } },
+      const normalizedUsername = input.username.trim().toLowerCase();
+      const normalizedEmail = input.email.trim().toLowerCase();
+      const existingUsername = await tx.user.findMany({
+        where: { schoolId: invitation.schoolId, username: { equals: normalizedUsername, mode: "insensitive" } },
         select: { id: true },
+        take: 1,
       });
-      if (existingUsername) throw conflict("Username already taken in this school");
+      if (existingUsername.length > 0) throw conflict("Username already taken in this school");
 
-      const existingEmail = await tx.user.findUnique({
-        where: { schoolId_email: { schoolId: invitation.schoolId, email: input.email } },
+      const existingEmail = await tx.user.findMany({
+        where: { schoolId: invitation.schoolId, email: { equals: normalizedEmail, mode: "insensitive" } },
         select: { id: true },
+        take: 1,
       });
-      if (existingEmail) throw conflict("Email already taken in this school");
+      if (existingEmail.length > 0) throw conflict("Email already taken in this school");
 
       const user = await tx.user.create({
         data: {
           schoolId: invitation.schoolId,
           name: roster.fullName,
-          username: input.username,
-          email: input.email,
+          username: normalizedUsername,
+          email: normalizedEmail,
           passwordHash: hashPassword(input.password),
           role: "STUDENT",
         },

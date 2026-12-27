@@ -27,6 +27,16 @@ app.use(createCorsMiddleware({
   frontendOrigin: env.FRONTEND_ORIGIN,
 }));
 app.use(express.json());
+app.use((req, res, next) => {
+  res.setHeader("Referrer-Policy", "no-referrer");
+  if (
+    req.path === "/api/auth/activate-teacher/preview" ||
+    req.path === "/api/auth/activate-teacher"
+  ) {
+    res.setHeader("Cache-Control", "no-store");
+  }
+  next();
+});
 
 // Health check
 app.get("/health", (_req, res) => {

@@ -4,8 +4,14 @@ import { verifyPassword } from "../lib/password.js";
 import { signToken } from "../lib/jwt.js";
 import { success, failure } from "../lib/api-response.js";
 import { requireAuth } from "../middleware/auth.js";
-import { activateStudentSchema, loginSchema, registerStudentSchema } from "@biznovia/shared";
+import {
+  activateStudentSchema,
+  activateTeacherSchema,
+  loginSchema,
+  registerStudentSchema,
+} from "@biznovia/shared";
 import * as invitationService from "../services/invitation.js";
+import * as teacherInvitationService from "../services/teacher-invitation.js";
 import * as authorizationService from "../services/student-authorization.js";
 import { HttpError } from "../lib/errors.js";
 import { env } from "../lib/env.js";
@@ -152,6 +158,40 @@ router.get("/register-student/preview", async (req, res, next) => {
     const preview = await authorizationService.previewRosterInvitation(token);
     return success(res, preview);
   } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/auth/activate-teacher/preview
+// Public preview; token is in the request body, never in the URL.
+router.post("/activate-teacher/preview", async (req, res, next) => {
+  try {
+    const token = typeof req.body?.invitationToken === "string" ? req.body.invitationToken.trim() : "";
+    if (!token) return failure(res, "Invalid invitation token", 400);
+    return success(res, await teacherInvitationService.previewTeacherInvitation(token));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/auth/activate-teacher
+// Public, token-authenticated activation. Role and school are server-derived.
+router.post("/activate-teacher", async (req, res, next) => {
+  try {
+    const parsed = activateTeacherSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return failure(res, parsed.error.issues[0]?.message ?? "Invalid request", 400);
+    }
+    const result = await teacherInvitationService.activateTeacher(parsed.data);
+    const token = signToken({
+      userId: result.user.id,
+      schoolId: result.schoolId,
+      role: "TEACHER",
+      username: result.user.username,
+    });
+    return success(res, { token, user: result.user, schoolId: result.schoolId }, 201);
+  } catch (err) {
+    if (err instanceof HttpError) return failure(res, err.message, err.status);
     next(err);
   }
 });

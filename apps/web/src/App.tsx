@@ -34,11 +34,22 @@ import StudentConsent from "./pages/student/Consent.tsx";
 import AdminStudents from "./pages/admin/Students.tsx";
 import TeacherStudents from "./pages/teacher/Students.tsx";
 import RegisterStudent from "./pages/RegisterStudent.tsx";
+import AdminTeachers from "./pages/admin/Teachers.tsx";
+import ActivateTeacher from "./pages/ActivateTeacher.tsx";
+import { getRoleHome } from "./lib/routes.ts";
 
 function ProtectedLayout() {
   const { user, loading } = useAuth();
+  const rolePrefix = user?.role === "ADMIN"
+    ? "/admin"
+    : user?.role === "TEACHER"
+      ? "/teacher"
+      : "/student";
   if (loading) return <Spinner className="min-h-screen" />;
-   if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/login" replace />;
+  if (!window.location.pathname.startsWith(rolePrefix)) {
+    return <Navigate to={getRoleHome(user.role)} replace />;
+  }
     return (
       <BusinessProvider>
         <Layout />
@@ -56,6 +67,7 @@ export default function App() {
           </Route>
           <Route path="/login" element={<Login />} />
           <Route path="/register/student" element={<RegisterStudent />} />
+          <Route path="/activate/teacher" element={<ActivateTeacher />} />
           <Route element={<ProtectedLayout />}>
             <Route path="/teacher" element={<TeacherDashboard />} />
             <Route path="/teacher/students" element={<TeacherStudents />} />
@@ -68,6 +80,7 @@ export default function App() {
             <Route path="/teacher/business-plans" element={<TeacherBusinessPlans />} />
             <Route path="/admin" element={<AdminDashboard />} />
             <Route path="/admin/students" element={<AdminStudents />} />
+            <Route path="/admin/teachers" element={<AdminTeachers />} />
             <Route path="/admin/academic-years" element={<AdminAcademicYears />} />
             <Route path="/admin/programs" element={<AdminPrograms />} />
             <Route path="/admin/programs/:id" element={<AdminProgramDetail />} />

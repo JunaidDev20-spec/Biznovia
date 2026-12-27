@@ -164,6 +164,7 @@ model School {
   teacherProgramAssignments TeacherProgramAssignment[]
   programEnrollments        ProgramEnrollment[]
   institutionStudents       InstitutionStudent[]
+  teacherInvitations        TeacherInvitation[]
 }
 
 // ============================================================
@@ -210,6 +211,8 @@ model User {
   consentsWithdrawn                GuardianConsent[]          @relation("GuardianConsentWithdrawnBy")
   guardianConsentEvents            GuardianConsentEvent[]
   institutionStudent               InstitutionStudent?
+  teacherInvitationsCreated        TeacherInvitation[] @relation("TeacherInvitationCreatedBy")
+  teacherInvitationActivated       TeacherInvitation?  @relation("TeacherInvitationActivatedUser")
 
   @@unique([schoolId, username])
   @@unique([schoolId, email])
@@ -272,6 +275,34 @@ model StudentInvitation {
 
   @@index([schoolId])
   @@index([expiresAt])
+}
+
+// ============================================================
+// TEACHER INVITATIONS
+// ============================================================
+
+model TeacherInvitation {
+  id             String    @id @default(uuid()) @db.Uuid
+  schoolId       String    @db.Uuid
+  email          String
+  name           String
+  tokenHash      String    @unique
+  expiresAt      DateTime
+  redeemedAt     DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  createdById    String    @db.Uuid
+  activatedUserId String?  @db.Uuid
+  openInvitationKey String? @unique
+
+  school         School @relation(fields: [schoolId], references: [id])
+  createdBy      User   @relation("TeacherInvitationCreatedBy", fields: [createdById, schoolId], references: [id, schoolId])
+  activatedUser  User?  @relation("TeacherInvitationActivatedUser", fields: [activatedUserId, schoolId], references: [id, schoolId])
+
+  @@unique([id, schoolId])
+  @@unique([activatedUserId, schoolId])
+  @@index([schoolId, expiresAt])
+  @@index([schoolId, email])
 }
 
 // ============================================================

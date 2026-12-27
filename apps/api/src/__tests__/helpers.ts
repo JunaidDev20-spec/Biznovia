@@ -239,6 +239,7 @@ export async function cleanupAssignedProgram(schoolId: string, academicYearId: s
 export async function cleanupSecondSchool(schoolId: string) {
   // Delete in dependency order to satisfy FK constraints.
   await prisma.auditLog.deleteMany({ where: { schoolId } });
+  await prisma.teacherInvitation.deleteMany({ where: { schoolId } });
   await prisma.guardianConsentEvent.deleteMany({ where: { schoolId } });
   await prisma.guardianConsent.deleteMany({ where: { schoolId } });
   await prisma.businessPlan.deleteMany({ where: { schoolId } });
