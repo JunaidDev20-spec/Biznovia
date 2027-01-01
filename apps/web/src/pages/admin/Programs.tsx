@@ -18,15 +18,16 @@ interface Program {
 }
 
 const statusConfig = {
-  DRAFT: { color: "yellow" as const, label: "Draft" },
-  ACTIVE: { color: "green" as const, label: "Active" },
+  DRAFT: { color: "yellow" as const, label: "Draft (Unpublished)" },
+  ACTIVE: { color: "green" as const, label: "Published" },
   COMPLETED: { color: "blue" as const, label: "Completed" },
   ARCHIVED: { color: "slate" as const, label: "Archived" },
 } as const;
 
 const statusActions: Record<string, { label: string; nextStatus: string; variant: "primary" | "outline" | "danger" }[]> = {
-  DRAFT: [{ label: "Activate", nextStatus: "ACTIVE", variant: "primary" }],
+  DRAFT: [{ label: "Publish", nextStatus: "ACTIVE", variant: "primary" }],
   ACTIVE: [
+    { label: "Unpublish", nextStatus: "DRAFT", variant: "outline" },
     { label: "Complete", nextStatus: "COMPLETED", variant: "outline" },
     { label: "Archive", nextStatus: "ARCHIVED", variant: "danger" },
   ],
@@ -44,6 +45,8 @@ export default function AdminPrograms() {
   const [academicYearId, setAcademicYearId] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [objectives, setObjectives] = useState("");
+  const [eligibility, setEligibility] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [participationRules, setParticipationRules] = useState("");
@@ -74,13 +77,15 @@ export default function AdminPrograms() {
         academicYearId,
         name: name.trim(),
         description: description.trim() || undefined,
+        objectives: objectives.trim() || undefined,
+        eligibility: eligibility.trim() || undefined,
         startDate: new Date(startDate).toISOString(),
         endDate: new Date(endDate).toISOString(),
         participationRules: participationRules.trim() || undefined,
         schoolPolicy: schoolPolicy.trim() || undefined,
         requireGuardianConsent,
       });
-      setName(""); setDescription(""); setStartDate(""); setEndDate("");
+      setName(""); setDescription(""); setObjectives(""); setEligibility(""); setStartDate(""); setEndDate("");
       setParticipationRules(""); setSchoolPolicy("");
       load();
     } catch (err) {
@@ -165,6 +170,8 @@ export default function AdminPrograms() {
               </Select>
               <Input label="Program name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Youth Entrepreneurship 2026" required />
               <Textarea label="Description" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="Brief overview of the program" />
+              <Textarea label="Objectives" value={objectives} onChange={(e) => setObjectives(e.target.value)} rows={2} placeholder="Key learning and entrepreneurship objectives" />
+              <Textarea label="Eligibility" value={eligibility} onChange={(e) => setEligibility(e.target.value)} rows={2} placeholder="Who can participate (e.g. Grades 9–12, all streams)" />
               <div className="grid gap-3 md:grid-cols-2">
                 <Input label="Start date" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
                 <Input label="End date" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} required />

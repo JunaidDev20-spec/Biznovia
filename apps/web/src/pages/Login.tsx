@@ -3,12 +3,12 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/useAuth.ts";
 import { getRoleHome } from "../lib/routes.ts";
 import { api } from "../lib/api.ts";
-import { Icon, Spinner } from "../components/ui.tsx";
+import { Icon, Spinner, type IconName } from "../components/ui.tsx";
 import { BrandLogo } from "../components/brand/BrandLogo.tsx";
 
 /** Demo account descriptor served by the API's demo-credentials endpoint. */
 interface DemoAccount {
-  role: "ADMIN" | "TEACHER" | "STUDENT";
+  role: "SUPER_ADMIN" | "ADMIN" | "TEACHER" | "STUDENT";
   name: string;
   email: string;
   password: string;
@@ -110,7 +110,7 @@ function DemoRoleCard({
 }: {
   title: string;
   description: string;
-  icon: string;
+  icon: IconName;
   selected: boolean;
   onSelect: () => void;
 }) {
@@ -373,7 +373,7 @@ export default function Login() {
             {/* Form */}
             <form onSubmit={handleSubmit} className="mt-8 space-y-5" noValidate>
 
-              {/* Email field */}
+              {/* Login identifier field */}
               <div>
                 {/* Icon + label row */}
                 <div className="mb-2 flex items-center gap-2">
@@ -385,16 +385,15 @@ export default function Login() {
                     className="text-[13px] font-semibold"
                     style={{ color: "#0B2E24" }}
                   >
-                    Email Address
+                    Email Address or Student ID
                   </label>
                 </div>
                 <input
                   id="login-email"
-                  type="email"
-                  name="email"
-                  autoComplete="email"
-                  inputMode="email"
-                  placeholder="Enter your email address"
+                  type="text"
+                  name="identifier"
+                  autoComplete="username"
+                  placeholder="Enter email or Student ID"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required

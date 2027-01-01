@@ -183,7 +183,7 @@ describe("strict program-level teacher authorization", () => {
       const roster = await request(app)
         .post("/api/admin/students")
         .set("Authorization", `Bearer ${adminAToken}`)
-        .send({ studentCode: `AUTH-${username}`, fullName: `Student ${label}`, classGrade: "10" });
+        .send({ studentCode: `AUTH-${username}`, fullName: `Student ${label}`, classGrade: "10", email: `${username.toLowerCase()}@example.test` });
       expect(roster.status).toBe(201);
       const inv = await request(app)
         .post("/api/teacher/student-authorizations")

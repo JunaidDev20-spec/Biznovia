@@ -10,7 +10,7 @@ export interface RosterCsvRow {
   fullName: string;
   classGrade: string;
   section: string | null;
-  email: string | null;
+  email: string;
 }
 
 export interface RosterCsvIssue {
@@ -168,7 +168,11 @@ export function parseRosterCsv(input: string): RosterCsvParseResult {
       rejected.push({ rowNumber, studentCode, message: "A field exceeds its maximum length" });
       return;
     }
-    if (emailRaw && !z.string().email().safeParse(emailRaw).success) {
+    if (!emailRaw) {
+      rejected.push({ rowNumber, studentCode, message: "Personal email is required" });
+      return;
+    }
+    if (emailRaw.length > 254 || !z.string().email().safeParse(emailRaw).success) {
       rejected.push({ rowNumber, studentCode, message: "Email is not valid" });
       return;
     }
@@ -189,7 +193,7 @@ export function parseRosterCsv(input: string): RosterCsvParseResult {
       fullName,
       classGrade,
       section: sectionRaw || null,
-      email: emailRaw || null,
+      email: emailRaw,
     });
   });
 

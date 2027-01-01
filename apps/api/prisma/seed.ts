@@ -58,6 +58,27 @@ async function upsertDemoUser(schoolId: string, account: DemoAccount) {
 }
 
 async function main() {
+  // Bootstrap platform administration separately from public demo credentials.
+  // This account is intended for local/configured demonstration setup only.
+  const platformSchool = await prisma.school.upsert({
+    where: { slug: "biznovia-platform" },
+    update: { name: "Biznovia Platform" },
+    create: { name: "Biznovia Platform", slug: "biznovia-platform", status: "ACTIVE" },
+  });
+  await prisma.user.upsert({
+    where: { schoolId_username: { schoolId: platformSchool.id, username: "superadmin" } },
+    update: { email: "superadmin@biznovia.local", role: "SUPER_ADMIN" },
+    create: {
+      schoolId: platformSchool.id,
+      name: "Super Admin",
+      username: "superadmin",
+      email: "superadmin@biznovia.local",
+      passwordHash: hashPassword("superadmin123"),
+      role: "SUPER_ADMIN",
+      status: "ACTIVE",
+    },
+  });
+
   // School
   const school = await prisma.school.upsert({
     where: { slug: DEMO.schoolSlug },
@@ -97,43 +118,84 @@ async function main() {
     });
   }
 
-  // Enterprise Program
-  const program = await prisma.enterpriseProgram.upsert({
-    where: {
-      schoolId_academicYearId_name: {
-        schoolId: school.id,
-        academicYearId: academicYear.id,
-        name: DEMO.programName,
-      },
-    },
-    update: {},
-    create: {
-      schoolId: school.id,
-      academicYearId: academicYear.id,
+  // Enterprise Programs — seed multiple published demo programs for student discovery
+  const demoPrograms = [
+    {
       name: DEMO.programName,
       description: "Demo enterprise program for supervised student ventures.",
-      startDate: DEMO.academicYearStart,
-      endDate: DEMO.academicYearEnd,
-      status: "ACTIVE",
+      objectives: "Learn business fundamentals, launch a micro-venture, and manage finances.",
+      eligibility: "All active students in Grades 8–12.",
     },
-  });
+    {
+      name: "Innovation & Startup",
+      description: "Turn original technology, hardware, or software ideas into testable prototypes and ventures.",
+      objectives: "Identify real-world problems, design prototypes, and validate solutions.",
+      eligibility: "Open to students interested in product, hardware, or digital innovation.",
+    },
+    {
+      name: "Social Impact & Sustainability",
+      description: "Build community-focused ventures addressing environmental, educational, or local needs.",
+      objectives: "Design measurable social impact models with sustainable unit economics.",
+      eligibility: "Open to all grades with a focus on community or climate impact.",
+    },
+    {
+      name: "Campus Marketplace & Services",
+      description: "Launch practical school-friendly products, crafts, or peer services.",
+      objectives: "Practice customer discovery, pricing, inventory, and sales tracking.",
+      eligibility: "Open to individual founders and student teams.",
+    },
+  ];
 
-  // Assign demo teacher (Ms. Patel) to the demo enterprise program
-  await prisma.teacherProgramAssignment.upsert({
-    where: {
-      programId_teacherId: {
-        programId: program.id,
-        teacherId: teacher.id,
+  const seededPrograms = [];
+  for (const spec of demoPrograms) {
+    const prog = await prisma.enterpriseProgram.upsert({
+      where: {
+        schoolId_academicYearId_name: {
+          schoolId: school.id,
+          academicYearId: academicYear.id,
+          name: spec.name,
+        },
       },
-    },
-    update: {},
-    create: {
-      schoolId: school.id,
-      programId: program.id,
-      teacherId: teacher.id,
-      assignedById: admin.id,
-    },
-  });
+      update: {
+        description: spec.description,
+        objectives: spec.objectives,
+        eligibility: spec.eligibility,
+        status: "ACTIVE",
+      },
+      create: {
+        schoolId: school.id,
+        academicYearId: academicYear.id,
+        name: spec.name,
+        description: spec.description,
+        objectives: spec.objectives,
+        eligibility: spec.eligibility,
+        startDate: DEMO.academicYearStart,
+        endDate: DEMO.academicYearEnd,
+        status: "ACTIVE",
+      },
+    });
+    seededPrograms.push(prog);
+  }
+  const program = seededPrograms[0];
+
+  // Assign demo teacher (Ms. Patel) to the demo enterprise programs
+  for (const prog of seededPrograms) {
+    await prisma.teacherProgramAssignment.upsert({
+      where: {
+        programId_teacherId: {
+          programId: prog.id,
+          teacherId: teacher.id,
+        },
+      },
+      update: {},
+      create: {
+        schoolId: school.id,
+        programId: prog.id,
+        teacherId: teacher.id,
+        assignedById: admin.id,
+      },
+    });
+  }
 
   // Cohort
   const cohort = await prisma.cohort.upsert({

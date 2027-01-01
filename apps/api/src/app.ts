@@ -14,7 +14,9 @@ import adminRoutes from "./routes/admin.js";
 import institutionStudentRoutes from "./routes/institution-students.js";
 import programRoutes from "./routes/programs.js";
 import businessPlanRoutes from "./routes/business-plans.js";
+import ideaRoutes from "./routes/ideas.js";
 import consentRoutes from "./routes/consent.js";
+import superAdminRoutes from "./routes/super-admin.js";
 import { failure } from "./lib/api-response.js";
 import { HttpError } from "./lib/errors.js";
 import { createCorsMiddleware } from "./lib/cors.js";
@@ -27,6 +29,16 @@ app.use(createCorsMiddleware({
   frontendOrigin: env.FRONTEND_ORIGIN,
 }));
 app.use(express.json());
+app.use((req, res, next) => {
+  res.setHeader("Referrer-Policy", "no-referrer");
+  if (
+    req.path === "/api/auth/activate-teacher/preview" ||
+    req.path === "/api/auth/activate-teacher"
+  ) {
+    res.setHeader("Cache-Control", "no-store");
+  }
+  next();
+});
 
 // Health check
 app.get("/health", (_req, res) => {
@@ -54,7 +66,9 @@ app.use("/api/admin", institutionStudentRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/programs", programRoutes);
 app.use("/api/business-plans", businessPlanRoutes);
+app.use("/api/ideas", ideaRoutes);
 app.use("/api/consent", consentRoutes);
+app.use("/api/super-admin", superAdminRoutes);
 
 // 404 handler
 app.use((_req, res) => {

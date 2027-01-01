@@ -18,36 +18,39 @@ interface NavItem {
 
 const adminNav: NavItem[] = [
   { to: "/admin",                label: "Overview",           path: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" },
-  { to: "/admin/students",       label: "Student Roster",     path: "M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" },
+  { to: "/admin/teachers",       label: "Teachers",           path: "M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" },
   { to: "/admin/academic-years", label: "Academic Years",     path: "M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 002 2v12a2 2 0 002 2z" },
   { to: "/admin/programs",       label: "Enterprise Programs",path: "M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" },
+  { to: "/admin/ideas",          label: "Idea Submissions",   path: "M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" },
   { to: "/admin/proposals",      label: "Business Plans",     path: "M9 12h6m-6 4h6m-6-8h6M5 3h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2z" },
   { to: "/admin/consent",        label: "Guardian Consent",   path: "M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" },
 ];
 
 const teacherNav: NavItem[] = [
   { to: "/teacher",                  label: "Overview",            path: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" },
-  { to: "/teacher/students",         label: "Students",            path: "M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" },
   { to: "/teacher/programs",         label: "My Programs",         path: "M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" },
-  { to: "/teacher/business-plans",   label: "Business Plans",      path: "M9 12h6m-6 4h6m-6-8h6M5 3h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 012-2z" },
+  { to: "/teacher/ideas",            label: "Idea Submissions",    path: "M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" },
+  { to: "/teacher/students",         label: "Students",            path: "M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" },
   { to: "/teacher/cohorts",          label: "Cohorts & Teams",     path: "M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" },
   { to: "/teacher/approvals",        label: "Business Approvals",  path: "M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" },
   { to: "/teacher/reversal-requests",label: "Reversal Requests",   path: "M3 12a9 9 0 019-9 9 9 0 018 5M3 12l3-3m-3 3 3 3m12 0a9 9 0 01-9 9 9 9 0 01-8-5m12 5 3 3m-3-3-3 3" },
 ];
 
 const studentNav: NavItem[] = [
-  { to: "/student",                   label: "Dashboard",           path: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" },
-  { to: "/student/business-plan",     label: "Business Plan",       path: "M9 12h6m-6 4h6m-6-8h6M5 3h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 012-2z" },
-  { to: "/student/consent",           label: "Guardian Consent",    path: "M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" },
-  { to: "/student/products",          label: "Products & Inventory",path: "M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" },
-  { to: "/student/sale",              label: "Record a Sale",       path: "M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" },
-  { to: "/student/expense",           label: "Record an Expense",   path: "M17 9l2 2m0 0l2 2m-2-2l-2 2m2-2V5a2 2 0 00-2-2H5a2 2 0 002 2v14a2 2 0 002 2h12a2 2 0 002-2v-3" },
-  { to: "/student/financials",        label: "Financial Summary",   path: "M9 19v-6a2 2 0 00-2-2H5a2 2 0 002 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 012-2z" },
-  { to: "/student/transactions",      label: "Transaction History", path: "M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" },
-  { to: "/student/reversal-requests", label: "Reversal Requests",   path: "M3 12a9 9 0 019-9 9 9 0 018 5M3 12l3-3m-3 3 3 3m12 0a9 9 0 01-9 9 9 9 0 01-8-5m12 5 3 3m-3-3-3 3" },
+  { to: "/student",                   label: "Dashboard",                    path: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" },
+  { to: "/student/programs",          label: "Explore Programs",             path: "M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" },
+  { to: "/student/ideas",             label: "My Ideas",                     path: "M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" },
+  { to: "/student/business-plan",     label: "My Projects / Business Plans", path: "M9 12h6m-6 4h6m-6-8h6M5 3h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 012-2z" },
+  { to: "/student/cohorts",           label: "Cohorts & Teams",              path: "M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" },
+  { to: "/student/products",          label: "Products & Inventory",         path: "M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" },
+  { to: "/student/profile",           label: "Profile",                      path: "M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2M12 11a4 4 0 100-8 4 4 0 000 8z" },
 ];
 
-const roleLabels = { ADMIN: "Administrator", TEACHER: "Teacher", STUDENT: "Student" } as const;
+const superAdminNav: NavItem[] = [
+  { to: "/super-admin", label: "Institutions", path: "M3 21h18M5 21V7l7-4 7 4v14M9 9h6m-6 4h6m-6 4h6" },
+];
+
+const roleLabels = { SUPER_ADMIN: "Super Admin", ADMIN: "Administrator", TEACHER: "Teacher", STUDENT: "Student" } as const;
 
 const COLLAPSED_WIDTH = 72;
 const EXPANDED_WIDTH  = 252;
@@ -279,11 +282,13 @@ export function Layout() {
 
   const nav  = useMemo(
     () =>
-      user?.role === "ADMIN"
-        ? adminNav
-        : user?.role === "TEACHER"
-        ? teacherNav
-        : studentNav,
+      user?.role === "SUPER_ADMIN"
+        ? superAdminNav
+        : user?.role === "ADMIN"
+          ? adminNav
+          : user?.role === "TEACHER"
+            ? teacherNav
+            : studentNav,
     [user?.role],
   );
   const home = user ? getRoleHome(user.role) : "/student";

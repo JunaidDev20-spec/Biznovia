@@ -39,10 +39,30 @@ describe("AdminProposals", () => {
   it("opens a read-only plan view without offering an administrator review action", async () => {
     render(<AdminProposals />);
 
+    expect(await screen.findByText("Student bakery")).toBeInTheDocument();
+    expect(mockGet).toHaveBeenCalledWith("/api/business-plans");
+
     fireEvent.click(await screen.findByRole("button", { name: "View" }));
 
     expect(await screen.findByText("Administrative view only")).toBeInTheDocument();
     expect(screen.getByText("Cookies")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
+  });
+
+  it("renders the empty business plans state", async () => {
+    mockGet.mockResolvedValueOnce([]);
+
+    render(<AdminProposals />);
+
+    expect(await screen.findByText("No business plans")).toBeInTheDocument();
+    expect(screen.getByText("Plans appear here after students submit them for review.")).toBeInTheDocument();
+  });
+
+  it("shows a clear error when the plans request fails", async () => {
+    mockGet.mockRejectedValueOnce(new Error("Business plans unavailable"));
+
+    render(<AdminProposals />);
+
+    expect(await screen.findByText("Business plans unavailable")).toBeInTheDocument();
   });
 });

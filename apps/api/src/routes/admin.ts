@@ -9,11 +9,13 @@ import {
   updateEnterpriseProgramStatusSchema,
   assignTeacherSchema,
   enrollStudentSchema,
+  inviteTeacherSchema,
 } from "@biznovia/shared";
 import * as academicYearService from "../services/academic-year.js";
 import * as programService from "../services/program.js";
 import * as planService from "../services/business-plan.js";
 import * as dashboardService from "../services/admin-dashboard.js";
+import * as teacherInvitationService from "../services/teacher-invitation.js";
 
 const router = Router();
 
@@ -102,7 +104,36 @@ router.get("/students", async (req, res, next) => {
 
 router.get("/teachers", async (req, res, next) => {
   try {
-    return success(res, await programService.listTeachers(req.user!.schoolId));
+    return success(res, await teacherInvitationService.listTeacherProvisioning(req.user!.schoolId));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/teachers/invitations", async (req, res, next) => {
+  try {
+    const parsed = inviteTeacherSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return failure(res, parsed.error.issues[0]?.message ?? "Invalid request", 400);
+    }
+    const result = await teacherInvitationService.inviteTeacher(
+      req.user!.schoolId,
+      req.user!.userId,
+      parsed.data,
+    );
+    return success(res, result, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/teachers/invitations/:id/revoke", async (req, res, next) => {
+  try {
+    return success(res, await teacherInvitationService.revokeTeacherInvitation(
+      req.user!.schoolId,
+      req.user!.userId,
+      paramId(req),
+    ));
   } catch (err) {
     next(err);
   }

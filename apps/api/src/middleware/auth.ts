@@ -13,7 +13,7 @@ declare global {
   }
 }
 
-export type Role = "ADMIN" | "TEACHER" | "STUDENT";
+export type Role = "SUPER_ADMIN" | "ADMIN" | "TEACHER" | "STUDENT";
 
 /**
  * Middleware that requires a valid Bearer token.
@@ -41,11 +41,26 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
         schoolId: true,
         role: true,
         status: true,
+        mustChangePassword: true,
+        school: { select: { status: true } },
         institutionStudent: { select: { schoolId: true, status: true } },
       },
     });
     if (!user) return failure(res, "Invalid or expired token", 401);
     if (user.status !== "ACTIVE") return failure(res, "Account is not active", 401);
+    if (user.role !== "SUPER_ADMIN" && user.school.status !== "ACTIVE") {
+      return failure(res, "Institution is suspended", 403);
+    }
+    if (
+      user.role === "STUDENT" &&
+      "mustChangePassword" in user &&
+      user.mustChangePassword &&
+      req.path !== "/change-password" &&
+      req.path !== "/me" &&
+      !req.path.startsWith("/me/profile")
+    ) {
+      return failure(res, "You must change your temporary password before continuing", 403);
+    }
     if (
       user.role === "STUDENT" &&
       (!user.institutionStudent ||

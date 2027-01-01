@@ -5,9 +5,10 @@ export interface AuthUser {
   username: string;
   email: string;
   name: string;
-  role: "ADMIN" | "TEACHER" | "STUDENT";
+  role: "SUPER_ADMIN" | "ADMIN" | "TEACHER" | "STUDENT";
   schoolId: string;
   status: string;
+  mustChangePassword?: boolean;
   school: { name: string; slug: string };
 }
 

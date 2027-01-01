@@ -15,6 +15,27 @@ export const createSchoolSchema = z.object({
 
 export type CreateSchoolInput = z.infer<typeof createSchoolSchema>;
 
+export const createInstitutionAdminSchema = z.object({
+  name: z.string().trim().min(1).max(128),
+  username: z.string().trim().min(3).max(64).regex(/^[a-z0-9_]+$/, {
+    message: "Username may only contain lowercase letters, numbers and underscores",
+  }),
+  email: z.string().trim().toLowerCase().email("Enter a valid email"),
+  password: z.string().min(8).max(128),
+});
+
+export type CreateInstitutionAdminInput = z.infer<typeof createInstitutionAdminSchema>;
+
+export const updateInstitutionStatusSchema = z.object({
+  status: z.enum(["ACTIVE", "SUSPENDED"]),
+});
+
+export type UpdateInstitutionStatusInput = z.infer<typeof updateInstitutionStatusSchema>;
+
+export const updateInstitutionAdminStatusSchema = z.object({
+  status: z.enum(["ACTIVE", "SUSPENDED"]),
+});
+
 // ---- Cohort ----
 
 export const createCohortSchema = z.object({

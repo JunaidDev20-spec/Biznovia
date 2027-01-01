@@ -21,6 +21,8 @@ interface RosterStudent {
   email: string | null;
   status: "ACTIVE" | "INACTIVE";
   accountActivated: boolean;
+  credentialEmailStatus?: "PENDING" | "SENT" | "FAILED" | null;
+  credentialEmailFailureReason?: string | null;
   account: { id: string; username: string; email: string; name: string; status: string } | null;
 }
 
@@ -34,6 +36,11 @@ interface ImportSummary {
   createdCount: number;
   rejectedCount: number;
   duplicateCount: number;
+  accountCreatedCount?: number;
+  emailSentCount?: number;
+  emailFailedCount?: number;
+  provisioningFailedCount?: number;
+  provisioning?: Array<{ rowNumber: number; studentId: string; accountCreated: boolean; emailStatus: "SENT" | "FAILED" | "PENDING" | "NOT_ATTEMPTED"; message: string }>;
   rejected: ImportIssue[];
   duplicates: ImportIssue[];
 }
@@ -76,6 +83,9 @@ export default function AdminStudents() {
   const [editError, setEditError] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const [page, setPage] = useState(1);
+  const [provisioning, setProvisioning] = useState(false);
+  const [credentialNotice, setCredentialNotice] = useState("");
+  const [credentialNoticeFailed, setCredentialNoticeFailed] = useState(false);
 
   const [studentCode, setStudentCode] = useState("");
   const [fullName, setFullName] = useState("");
@@ -142,7 +152,7 @@ export default function AdminStudents() {
         fullName,
         classGrade,
         section: section.trim() || undefined,
-        email: email.trim() || undefined,
+        email: email.trim(),
       });
       setStudentCode("");
       setFullName("");
@@ -213,6 +223,59 @@ export default function AdminStudents() {
     }
   };
 
+  const provisionAccount = async (student: RosterStudent) => {
+    setProvisioning(true);
+    setCredentialNotice("");
+    setError("");
+    try {
+      const result = await api.post<{
+        message: string;
+        emailStatus: "SENT" | "FAILED" | "PENDING";
+        failureReason?: string;
+        account: NonNullable<RosterStudent["account"]>;
+      }>(`/api/admin/students/${student.id}/provision`);
+      setCredentialNotice(result.message);
+      setCredentialNoticeFailed(result.emailStatus === "FAILED");
+      setSelected({
+        ...student,
+        accountActivated: true,
+        account: result.account,
+        credentialEmailStatus: result.emailStatus,
+        credentialEmailFailureReason: result.failureReason ?? null,
+      });
+      load(query, activation, status, page);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not provision the student account");
+    } finally {
+      setProvisioning(false);
+    }
+  };
+
+  const resendCredentials = async (student: RosterStudent) => {
+    setProvisioning(true);
+    setCredentialNotice("");
+    setError("");
+    try {
+      const result = await api.post<{
+        message: string;
+        status: "SENT" | "FAILED";
+        failureReason?: string;
+      }>(`/api/admin/students/${student.id}/credential-email/resend`);
+      setCredentialNotice(result.message);
+      setCredentialNoticeFailed(result.status === "FAILED");
+      setSelected({
+        ...student,
+        credentialEmailStatus: result.status,
+        credentialEmailFailureReason: result.status === "SENT" ? null : (result.failureReason ?? null),
+      });
+      load(query, activation, status, page);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not resend credential email");
+    } finally {
+      setProvisioning(false);
+    }
+  };
+
   const beginEdit = (student: RosterStudent) => {
     setEditStudentCode(student.studentCode);
     setEditFullName(student.fullName);
@@ -251,7 +314,7 @@ export default function AdminStudents() {
       <PageHeader
         breadcrumb="School Management"
         title="Student roster"
-        description="Institutional student records must exist before a student can activate an account."
+        description="Adding a student creates a roster record only. Provision an account separately when ready."
       />
       {error && <ErrorBanner message={error} />}
 
@@ -264,7 +327,7 @@ export default function AdminStudents() {
               <Input id="student-name" label="Full name" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
               <Input id="student-grade" label="Class / grade" value={classGrade} onChange={(e) => setClassGrade(e.target.value)} required />
               <Input id="student-section" label="Section" value={section} onChange={(e) => setSection(e.target.value)} />
-              <Input id="student-email" label="Personal email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} helper="Optional. Not required for account activation." />
+              <Input id="student-email" label="Personal email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} helper="Required before an account can be provisioned." required />
               {formError && <ErrorBanner message={formError} />}
               <Button type="submit" disabled={saving}>{saving ? "Adding…" : "Add student"}</Button>
             </form>
@@ -272,7 +335,7 @@ export default function AdminStudents() {
 
           <Card>
             <h2 className="text-sm font-semibold text-text-primary">Import CSV</h2>
-            <p className="mt-1 text-xs text-text-muted">Required columns: student ID, full name, and class/grade. Invalid rows are reported and are not imported.</p>
+            <p className="mt-1 text-xs text-text-muted">Required columns: student ID, full name, class/grade, and a valid personal email. Invalid or missing-email rows are rejected.</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button type="button" variant="outline" size="sm" onClick={downloadTemplate}>Download template</Button>
               <label className="inline-flex h-8 cursor-pointer items-center rounded-lg border border-border-medium px-3 text-xs font-medium text-text-secondary">
@@ -297,9 +360,19 @@ export default function AdminStudents() {
                 <p className="font-medium text-text-primary">
                   {importSummary.createdCount} added, {importSummary.rejectedCount} rejected, {importSummary.duplicateCount} duplicates
                 </p>
+                {importSummary.provisioning && (
+                  <p className="font-medium text-text-secondary">
+                    {importSummary.accountCreatedCount ?? 0} accounts provisioned, {importSummary.emailSentCount ?? 0} credential emails sent, {importSummary.emailFailedCount ?? 0} email deliveries failed, {importSummary.provisioningFailedCount ?? 0} provisioning failures.
+                  </p>
+                )}
                 {[...importSummary.rejected, ...importSummary.duplicates].map((issue) => (
                   <p key={`${issue.rowNumber}-${issue.message}`} className="text-danger-600">
                     Row {issue.rowNumber}{issue.studentCode ? ` (${issue.studentCode})` : ""}: {issue.message}
+                  </p>
+                ))}
+                {importSummary.provisioning?.filter((result) => result.emailStatus === "FAILED" || !result.accountCreated).map((result) => (
+                  <p key={`provision-${result.rowNumber}`} className="text-danger-600">
+                    Row {result.rowNumber} ({result.studentId}): {result.message}
                   </p>
                 ))}
               </div>
@@ -399,13 +472,33 @@ export default function AdminStudents() {
                   </form>
                 ) : (
                   <>
+                    {credentialNotice && <div className={`mt-3 rounded-lg border px-3 py-2 text-sm ${credentialNoticeFailed ? "border-danger-200 bg-danger-50 text-danger-700" : "border-success-200 bg-success-50 text-success-700"}`}>{credentialNotice}</div>}
                     <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
                       <div><dt className="text-text-muted">Student ID</dt><dd>{selected.studentCode}</dd></div>
                       <div><dt className="text-text-muted">Class</dt><dd>{selected.classGrade}{selected.section ? ` / ${selected.section}` : ""}</dd></div>
                       <div><dt className="text-text-muted">Roster email</dt><dd>{selected.email ?? "Not collected"}</dd></div>
                       <div><dt className="text-text-muted">Account</dt><dd>{selected.account ? `${selected.account.name} (${selected.account.email})` : "Not activated"}</dd></div>
+                      <div>
+                        <dt className="text-text-muted">Credential email</dt>
+                        <dd>
+                          {selected.credentialEmailStatus ?? (selected.accountActivated ? "Not applicable / cleared" : "Not sent")}
+                          {selected.credentialEmailStatus === "FAILED" && selected.credentialEmailFailureReason ? (
+                            <span className="block text-xs text-danger-700 mt-0.5">{selected.credentialEmailFailureReason}</span>
+                          ) : null}
+                        </dd>
+                      </div>
                     </dl>
                     <div className="mt-4">
+                      {selected.status === "ACTIVE" && !selected.accountActivated && (
+                        <Button type="button" size="sm" disabled={provisioning} onClick={() => void provisionAccount(selected)}>
+                          {provisioning ? "Provisioning..." : "Create account & send credentials"}
+                        </Button>
+                      )}
+                      {selected.accountActivated && (
+                        <Button type="button" size="sm" variant="outline" disabled={provisioning} onClick={() => void resendCredentials(selected)}>
+                          {provisioning ? "Sending..." : "Resend credential email"}
+                        </Button>
+                      )}
                       {selected.status === "ACTIVE" ? (
                         <Button type="button" variant="danger" size="sm" onClick={() => void setRecordStatus(selected, "INACTIVE")}>Mark inactive</Button>
                       ) : (

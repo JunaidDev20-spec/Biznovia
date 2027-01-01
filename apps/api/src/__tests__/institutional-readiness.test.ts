@@ -118,7 +118,7 @@ describe("Institutional readiness end-to-end", () => {
     const roster = await request(app)
       .post("/api/admin/students")
       .set("Authorization", `Bearer ${second.adminToken}`)
-      .send({ studentCode: `READINESS-${Date.now()}`, fullName: "Institutional Student", classGrade: "10" });
+      .send({ studentCode: `READINESS-${Date.now()}`, fullName: "Institutional Student", classGrade: "10", email: `readiness-${Date.now()}@example.test` });
     expect(roster.status).toBe(201);
 
     const invite = await request(app)
@@ -200,6 +200,54 @@ describe("Institutional readiness end-to-end", () => {
   afterAll(async () => {
     if (other) await cleanupSecondSchool(other.school.id);
     await cleanupSecondSchool(second.schoolId);
+  });
+
+  it("reproduces the Institution Admin Business Plans page request", async () => {
+    const response = await request(app)
+      .get("/api/business-plans")
+      .set("Authorization", `Bearer ${second.adminToken}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual(
+      expect.arrayContaining([expect.objectContaining({
+        id: second.planId,
+        program: expect.objectContaining({ id: second.programId }),
+        student: expect.objectContaining({ id: second.studentId }),
+      })]),
+    );
+
+    const studentResponse = await request(app)
+      .get("/api/business-plans")
+      .set("Authorization", `Bearer ${second.studentToken}`);
+    expect(studentResponse.status).toBe(403);
+
+    const otherSchool = await createSecondSchool();
+    try {
+      const username = "plans-admin-" + Date.now();
+      const admin = await prisma.user.create({
+        data: {
+          schoolId: otherSchool.school.id,
+          name: "Other Institution Admin",
+          username,
+          email: emailFor(username),
+          passwordHash: hashPassword("admin123"),
+          role: "ADMIN",
+        },
+        select: { email: true },
+      });
+      const login = await request(app)
+        .post("/api/auth/login")
+        .send({ email: admin.email, password: "admin123" });
+      expect(login.status).toBe(200);
+
+      const otherResponse = await request(app)
+        .get("/api/business-plans")
+        .set("Authorization", `Bearer ${login.body.data.token}`);
+      expect(otherResponse.status).toBe(200);
+      expect(otherResponse.body.data).toEqual([]);
+    } finally {
+      await cleanupSecondSchool(otherSchool.school.id);
+    }
   });
 
   it("does not create financial records during plan approval", async () => {

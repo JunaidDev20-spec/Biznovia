@@ -6,6 +6,7 @@ import type { Prisma } from "@prisma/client";
 
 type PlanData = {
   programId: string;
+  ideaSubmissionId?: string;
   name: string;
   description?: string;
   productOrService: string;
@@ -50,6 +51,25 @@ export async function saveBusinessPlan(
     });
     if (!enrollment) throw forbidden("You must be actively enrolled in this program");
 
+    let linkedIdeaId: string | undefined;
+    if (data.ideaSubmissionId) {
+      const idea = await tx.ideaSubmission.findUnique({
+        where: { id_schoolId: { id: data.ideaSubmissionId, schoolId } },
+        select: { id: true, studentId: true, programId: true, status: true },
+      });
+      if (!idea) throw notFound("Idea submission not found");
+      if (idea.studentId !== studentId) {
+        throw forbidden("You can only create a business plan from your own approved idea");
+      }
+      if (idea.programId !== data.programId) {
+        throw badRequest("Selected idea does not belong to the selected program");
+      }
+      if (idea.status !== "APPROVED") {
+        throw conflict("Only approved ideas can enter business-plan development");
+      }
+      linkedIdeaId = idea.id;
+    }
+
     const existing = await tx.businessPlan.findUnique({
       where: { programId_studentId: { programId: data.programId, studentId } },
       select: { id: true, status: true },
@@ -71,6 +91,7 @@ export async function saveBusinessPlan(
       expectedRevenuePaise: data.expectedRevenuePaise ?? null,
       objectives: data.objectives.trim(),
       teamResponsibilities: data.teamResponsibilities.trim(),
+      ...(linkedIdeaId ? { ideaSubmissionId: linkedIdeaId } : {}),
     };
 
     const plan = existing
@@ -107,6 +128,7 @@ export async function getMyBusinessPlans(schoolId: string, studentId: string) {
         },
       },
       business: { select: { id: true, name: true, status: true } },
+      ideaSubmission: { select: { id: true, title: true, status: true } },
       reviewedBy: { select: { id: true, name: true } },
     },
     orderBy: { updatedAt: "desc" },
@@ -139,8 +161,9 @@ export async function getBusinessPlansForReview(
       student: { select: { id: true, name: true, username: true } },
       reviewedBy: { select: { id: true, name: true } },
       business: { select: { id: true, name: true, status: true } },
+      ideaSubmission: { select: { id: true, title: true, status: true } },
     },
-    orderBy: { submittedAt: "desc", updatedAt: "desc" },
+    orderBy: [{ submittedAt: "desc" }, { updatedAt: "desc" }],
   });
 }
 
@@ -157,6 +180,7 @@ export async function getBusinessPlan(
       student: { select: { id: true, name: true, username: true } },
       reviewedBy: { select: { id: true, name: true } },
       business: { select: { id: true, name: true, status: true } },
+      ideaSubmission: { select: { id: true, title: true, status: true } },
     },
   });
   if (!plan) throw notFound("Business plan not found");

@@ -13,6 +13,8 @@ interface Program {
   startDate: string;
   endDate: string;
   description: string | null;
+  objectives?: string | null;
+  eligibility?: string | null;
   participationRules: string | null;
   schoolPolicy: string | null;
   requireGuardianConsent: boolean;
@@ -36,6 +38,8 @@ export default function ProgramDetail() {
   const [editingProgram, setEditingProgram] = useState(false);
   const [programName, setProgramName] = useState("");
   const [programDescription, setProgramDescription] = useState("");
+  const [programObjectives, setProgramObjectives] = useState("");
+  const [programEligibility, setProgramEligibility] = useState("");
   const [programStartDate, setProgramStartDate] = useState("");
   const [programEndDate, setProgramEndDate] = useState("");
   const [participationRules, setParticipationRules] = useState("");
@@ -99,6 +103,8 @@ export default function ProgramDetail() {
     if (!program) return;
     setProgramName(program.name);
     setProgramDescription(program.description ?? "");
+    setProgramObjectives(program.objectives ?? "");
+    setProgramEligibility(program.eligibility ?? "");
     setProgramStartDate(new Date(program.startDate).toISOString().slice(0, 10));
     setProgramEndDate(new Date(program.endDate).toISOString().slice(0, 10));
     setParticipationRules(program.participationRules ?? "");
@@ -124,6 +130,8 @@ export default function ProgramDetail() {
       await api.patch(`/api/admin/programs/${id}`, {
         name: programName.trim(),
         description: programDescription.trim(),
+        objectives: programObjectives.trim(),
+        eligibility: programEligibility.trim(),
         startDate: startDate.toISOString(),
         endDate: endDate.toISOString(),
         participationRules: participationRules.trim(),
@@ -240,6 +248,8 @@ export default function ProgramDetail() {
               <form className="space-y-4 p-4" onSubmit={(event) => void saveProgram(event)}>
                 <Input label="Program name" value={programName} onChange={(event) => setProgramName(event.target.value)} required />
                 <Textarea label="Description" value={programDescription} onChange={(event) => setProgramDescription(event.target.value)} rows={2} />
+                <Textarea label="Objectives" value={programObjectives} onChange={(event) => setProgramObjectives(event.target.value)} rows={2} />
+                <Textarea label="Eligibility" value={programEligibility} onChange={(event) => setProgramEligibility(event.target.value)} rows={2} />
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Input label="Start date" type="date" value={programStartDate} onChange={(event) => setProgramStartDate(event.target.value)} required />
                   <Input label="End date" type="date" value={programEndDate} onChange={(event) => setProgramEndDate(event.target.value)} required />
@@ -260,6 +270,14 @@ export default function ProgramDetail() {
                 <div className="col-span-2">
                   <p className="text-text-muted">Description</p>
                   <p className="mt-1 text-text-primary">{program.description || "—"}</p>
+                </div>
+                <div>
+                  <p className="text-text-muted">Objectives</p>
+                  <p className="mt-1 text-text-primary">{program.objectives || "—"}</p>
+                </div>
+                <div>
+                  <p className="text-text-muted">Eligibility</p>
+                  <p className="mt-1 text-text-primary">{program.eligibility || "—"}</p>
                 </div>
                 <div>
                   <p className="text-text-muted">Guardian consent</p>
