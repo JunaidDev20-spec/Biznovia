@@ -16,12 +16,15 @@ export async function createProgram(
     academicYearId: string;
     name: string;
     description?: string;
+    objectives?: string;
+    eligibility?: string;
     startDate: string;
     endDate: string;
     participationRules?: string;
     schoolPolicy?: string;
     requireGuardianConsent: boolean;
   },
+  options?: { assignCreatorAsTeacher?: boolean },
 ) {
   const startDate = new Date(data.startDate);
   const endDate = new Date(data.endDate);
@@ -58,6 +61,8 @@ export async function createProgram(
         academicYearId: data.academicYearId,
         name: data.name,
         description: data.description ?? null,
+        objectives: data.objectives ?? null,
+        eligibility: data.eligibility ?? null,
         startDate,
         endDate,
         participationRules: data.participationRules ?? null,
@@ -73,6 +78,24 @@ export async function createProgram(
       entityId: program.id,
       metadata: { name: program.name, academicYearId: program.academicYearId, status: program.status },
     });
+    if (options?.assignCreatorAsTeacher) {
+      const assignment = await tx.teacherProgramAssignment.create({
+        data: {
+          schoolId,
+          programId: program.id,
+          teacherId: actorId,
+          assignedById: actorId,
+        },
+      });
+      await writeAuditTx(tx, {
+        schoolId,
+        actorId,
+        action: "CREATE",
+        entityType: "TEACHER_PROGRAM_ASSIGNMENT",
+        entityId: assignment.id,
+        metadata: { programId: program.id, teacherId: actorId, event: "SELF_CREATED_PROGRAM" },
+      });
+    }
     return program;
   });
 }
@@ -112,7 +135,7 @@ export async function getPrograms(schoolId: string, role: string, userId: string
   return prisma.enterpriseProgram.findMany({
     where: {
       schoolId,
-      OR: [{ status: "ACTIVE" }, { id: { in: programIds } }],
+      id: { in: programIds },
     },
     orderBy: { createdAt: "desc" },
     include: {
@@ -151,7 +174,7 @@ export async function getProgram(
     where: { schoolId, programId: id, studentId: userId, status: "ACTIVE" },
     select: { id: true },
   });
-  if (!enrollment && program.status !== "ACTIVE") {
+  if (!enrollment) {
     throw forbidden("You do not have access to this program");
   }
   return program;
@@ -164,6 +187,8 @@ export async function updateProgram(
   data: {
     name?: string;
     description?: string;
+    objectives?: string;
+    eligibility?: string;
     startDate?: string;
     endDate?: string;
     participationRules?: string;
@@ -204,6 +229,8 @@ export async function updateProgram(
       data: {
         name: data.name ?? program.name,
         description: data.description ?? program.description,
+        objectives: data.objectives ?? program.objectives,
+        eligibility: data.eligibility ?? program.eligibility,
         startDate,
         endDate,
         participationRules: data.participationRules ?? program.participationRules,
@@ -236,7 +263,7 @@ export async function updateProgramStatus(
 
   const allowed: Record<EnterpriseProgramStatus, EnterpriseProgramStatus[]> = {
     DRAFT: ["ACTIVE", "ARCHIVED"],
-    ACTIVE: ["COMPLETED", "ARCHIVED"],
+    ACTIVE: ["DRAFT", "COMPLETED", "ARCHIVED"],
     COMPLETED: ["ARCHIVED"],
     ARCHIVED: [],
   };
@@ -501,6 +528,68 @@ export async function assertProgramAccess(
   return program;
 }
 
+export async function getTeacherProgramReport(
+  schoolId: string,
+  role: string,
+  userId: string,
+) {
+  let programFilter: { id: { in: string[] } } | Record<string, never> = {};
+  if (role === "TEACHER") {
+    const assignments = await prisma.teacherProgramAssignment.findMany({
+      where: { schoolId, teacherId: userId },
+      select: { programId: true },
+    });
+    const ids = assignments.map((a) => a.programId);
+    if (ids.length === 0) return [];
+    programFilter = { id: { in: ids } };
+  }
+
+  const programs = await prisma.enterpriseProgram.findMany({
+    where: { schoolId, ...programFilter },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      name: true,
+      status: true,
+      academicYear: { select: { id: true, name: true } },
+      enrollments: { where: { status: "ACTIVE" }, select: { id: true } },
+      ideaSubmissions: {
+        where: { status: { not: "DRAFT" } },
+        select: { status: true },
+      },
+      businessPlans: { select: { status: true } },
+      cohorts: {
+        select: {
+          id: true,
+          _count: { select: { teams: true } },
+        },
+      },
+    },
+  });
+
+  return programs.map((p) => ({
+    id: p.id,
+    name: p.name,
+    status: p.status,
+    academicYear: p.academicYear,
+    enrolledStudents: p.enrollments.length,
+    ideas: {
+      total: p.ideaSubmissions.length,
+      pending: p.ideaSubmissions.filter((i) => i.status === "SUBMITTED" || i.status === "UNDER_REVIEW").length,
+      approved: p.ideaSubmissions.filter((i) => i.status === "APPROVED").length,
+      revisionRequested: p.ideaSubmissions.filter((i) => i.status === "REVISION_REQUESTED").length,
+      rejected: p.ideaSubmissions.filter((i) => i.status === "REJECTED").length,
+    },
+    businessPlans: {
+      total: p.businessPlans.length,
+      submitted: p.businessPlans.filter((b) => b.status === "SUBMITTED").length,
+      approved: p.businessPlans.filter((b) => b.status === "APPROVED").length,
+    },
+    cohorts: p.cohorts.length,
+    teams: p.cohorts.reduce((sum, c) => sum + c._count.teams, 0),
+  }));
+}
+
 export async function assertStudentActiveEnrollment(
   tx: Prisma.TransactionClient,
   schoolId: string,
@@ -513,4 +602,177 @@ export async function assertStudentActiveEnrollment(
   });
   if (!enrollment) throw forbidden("You must be actively enrolled in this program");
   return enrollment;
+}
+
+export async function assertTeacherAssignedToProgram(
+  schoolId: string,
+  teacherId: string,
+  programId: string,
+) {
+  const program = await prisma.enterpriseProgram.findUnique({
+    where: { id_schoolId: { id: programId, schoolId } },
+    select: { id: true, status: true },
+  });
+  if (!program) throw notFound("Program not found");
+
+  const assignment = await prisma.teacherProgramAssignment.findUnique({
+    where: { programId_teacherId: { programId, teacherId } },
+    select: { id: true },
+  });
+  if (!assignment) throw forbidden("You are not assigned to this program");
+  return program;
+}
+
+function mapStudentPublishedProgram<
+  T extends {
+    enrollments: Array<{
+      id: string;
+      status: string;
+      enrolledAt: Date;
+      withdrawnAt: Date | null;
+    }>;
+  },
+>(program: T) {
+  const { enrollments, ...rest } = program;
+  const enrollment = enrollments[0] ?? null;
+  return {
+    ...rest,
+    enrollment,
+    isSelected: enrollment?.status === "ACTIVE",
+  };
+}
+
+export async function listPublishedProgramsForStudent(
+  schoolId: string,
+  studentId: string,
+) {
+  const programs = await prisma.enterpriseProgram.findMany({
+    where: { schoolId, status: "ACTIVE" },
+    orderBy: { createdAt: "desc" },
+    include: {
+      academicYear: { select: { id: true, name: true, status: true } },
+      _count: { select: { enrollments: true } },
+      enrollments: {
+        where: { schoolId, studentId },
+        select: { id: true, status: true, enrolledAt: true, withdrawnAt: true },
+        take: 1,
+      },
+    },
+  });
+  return programs.map(mapStudentPublishedProgram);
+}
+
+export async function getPublishedProgramForStudent(
+  schoolId: string,
+  studentId: string,
+  programId: string,
+) {
+  const program = await prisma.enterpriseProgram.findFirst({
+    where: { id: programId, schoolId, status: "ACTIVE" },
+    include: {
+      academicYear: { select: { id: true, name: true, status: true } },
+      _count: { select: { enrollments: true } },
+      enrollments: {
+        where: { schoolId, studentId },
+        select: { id: true, status: true, enrolledAt: true, withdrawnAt: true },
+        take: 1,
+      },
+    },
+  });
+  if (!program) throw notFound("Program not found");
+  return mapStudentPublishedProgram(program);
+}
+
+export async function selectProgramForStudent(
+  schoolId: string,
+  studentId: string,
+  programId: string,
+) {
+  const student = await prisma.user.findUnique({
+    where: { id_schoolId: { id: studentId, schoolId } },
+    select: { id: true, role: true, status: true },
+  });
+  if (!student || student.role !== "STUDENT") {
+    throw forbidden("Only students can select programs");
+  }
+  if (student.status !== "ACTIVE") {
+    throw conflict("Your student account is not active");
+  }
+
+  const program = await prisma.enterpriseProgram.findUnique({
+    where: { id_schoolId: { id: programId, schoolId } },
+    select: { id: true, name: true, status: true },
+  });
+  if (!program || program.status === "DRAFT") {
+    throw notFound("Program not found");
+  }
+  if (program.status !== "ACTIVE") {
+    throw conflict("Only published active programs can be selected");
+  }
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const existing = await tx.programEnrollment.findFirst({
+        where: { schoolId, programId, studentId },
+        select: { id: true, status: true },
+      });
+
+      if (existing) {
+        if (existing.status === "ACTIVE") {
+          throw conflict("You have already selected this program");
+        }
+        if (existing.status === "COMPLETED") {
+          throw conflict("You have already completed this program");
+        }
+        const reactivated = await tx.programEnrollment.update({
+          where: { id_schoolId: { id: existing.id, schoolId } },
+          data: {
+            status: "ACTIVE",
+            enrolledById: studentId,
+            enrolledAt: new Date(),
+            withdrawnAt: null,
+            withdrawnById: null,
+          },
+        });
+        await writeAuditTx(tx, {
+          schoolId,
+          actorId: studentId,
+          action: "UPDATE",
+          entityType: "PROGRAM_ENROLLMENT",
+          entityId: reactivated.id,
+          metadata: { programId, studentId, event: "SELF_SELECTED", status: "ACTIVE" },
+        });
+        return reactivated;
+      }
+
+      const enrollment = await tx.programEnrollment.create({
+        data: {
+          schoolId,
+          programId,
+          studentId,
+          enrolledById: studentId,
+          status: "ACTIVE",
+        },
+      });
+      await writeAuditTx(tx, {
+        schoolId,
+        actorId: studentId,
+        action: "CREATE",
+        entityType: "PROGRAM_ENROLLMENT",
+        entityId: enrollment.id,
+        metadata: { programId, studentId, event: "SELF_SELECTED", status: "ACTIVE" },
+      });
+      return enrollment;
+    });
+  } catch (err: unknown) {
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      "code" in err &&
+      (err as { code?: string }).code === "P2002"
+    ) {
+      throw conflict("You have already selected this program");
+    }
+    throw err;
+  }
 }

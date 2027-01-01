@@ -5,9 +5,20 @@ import { cn } from "../../lib/cn.ts";
 import { Button, Input, Textarea, Select, Skeleton, Icon } from "../../components/ui.tsx";
 
 interface Program { id: string; name: string; status: string; academicYear: { name: string } }
+interface ApprovedIdeaOption {
+  id: string;
+  programId: string;
+  title: string;
+  problemStatement: string;
+  expectedImpact: string;
+  status: string;
+}
+
 interface Plan {
   id: string;
   programId: string;
+  ideaSubmissionId?: string | null;
+  ideaSubmission?: { id: string; title: string; status: string } | null;
   name: string;
   description: string | null;
   productOrService: string;
@@ -93,9 +104,15 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export default function StudentBusinessPlan() {
+  const searchParams = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
+  const queryProgramId = searchParams.get("programId") ?? "";
+  const queryIdeaId = searchParams.get("ideaId") ?? "";
+
   const [programs, setPrograms] = useState<Program[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
+  const [approvedIdeas, setApprovedIdeas] = useState<ApprovedIdeaOption[]>([]);
   const [selectedProgramId, setSelectedProgramId] = useState("");
+  const [selectedIdeaId, setSelectedIdeaId] = useState("");
   const [form, setForm] = useState(empty);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -110,17 +127,42 @@ export default function StudentBusinessPlan() {
     Promise.all([
       api.get<Program[]>("/api/programs"),
       api.get<Plan[]>("/api/business-plans/mine"),
+      api.get<ApprovedIdeaOption[]>("/api/students/ideas").catch(() => [] as ApprovedIdeaOption[]),
     ])
-      .then(([p, plans]) => {
-        const nextSelected = selectedRef.current || plans[0]?.programId || p.find((item) => item.status === "ACTIVE")?.id || "";
+      .then(([p, plans, myIdeas]) => {
+        const approved = myIdeas.filter((item) => item.status === "APPROVED");
+        const nextSelected =
+          selectedRef.current ||
+          (queryProgramId && p.some((item) => item.id === queryProgramId) ? queryProgramId : "") ||
+          plans[0]?.programId ||
+          p.find((item) => item.status === "ACTIVE")?.id ||
+          "";
+        const existingPlan = plans.find((plan) => plan.programId === nextSelected) ?? null;
+        const matchingIdea =
+          (queryIdeaId ? approved.find((item) => item.id === queryIdeaId && item.programId === nextSelected) : undefined) ??
+          (existingPlan?.ideaSubmissionId ? approved.find((item) => item.id === existingPlan.ideaSubmissionId) : undefined);
+
         setPrograms(p);
         setPlans(plans);
+        setApprovedIdeas(approved);
         setSelectedProgramId(nextSelected);
-        setForm(formFromPlan(plans.find((plan) => plan.programId === nextSelected) ?? null));
+        setSelectedIdeaId(existingPlan?.ideaSubmissionId ?? matchingIdea?.id ?? "");
+        if (existingPlan) {
+          setForm(formFromPlan(existingPlan));
+        } else if (matchingIdea) {
+          setForm({
+            ...empty,
+            name: matchingIdea.title,
+            problemNeed: matchingIdea.problemStatement,
+            objectives: matchingIdea.expectedImpact,
+          });
+        } else {
+          setForm(empty);
+        }
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false));
-  }, []);
+  }, [queryProgramId, queryIdeaId]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -128,7 +170,9 @@ export default function StudentBusinessPlan() {
 
   const selectProgram = (programId: string) => {
     setSelectedProgramId(programId);
-    setForm(formFromPlan(plans.find((plan) => plan.programId === programId) ?? null));
+    const existingPlan = plans.find((plan) => plan.programId === programId) ?? null;
+    setSelectedIdeaId(existingPlan?.ideaSubmissionId ?? "");
+    setForm(formFromPlan(existingPlan));
   };
 
   const setField = (key: keyof typeof empty, value: string) => setForm((prev) => ({ ...prev, [key]: value }));
@@ -140,6 +184,7 @@ export default function StudentBusinessPlan() {
     try {
       const plan = await api.post<Plan>("/api/business-plans", {
         programId: selectedProgramId,
+        ideaSubmissionId: selectedIdeaId || undefined,
         name: form.name.trim(),
         description: form.description.trim() || undefined,
         productOrService: form.productOrService.trim(),
@@ -227,6 +272,39 @@ export default function StudentBusinessPlan() {
               </option>
             ))}
           </Select>
+          {approvedIdeas.some((item) => item.programId === selectedProgramId) && canEdit && (
+            <Select
+              label="Originating Approved Idea (Optional)"
+              value={selectedIdeaId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setSelectedIdeaId(nextId);
+                const chosen = approvedIdeas.find((item) => item.id === nextId);
+                if (chosen && !selectedPlan) {
+                  setForm((prev) => ({
+                    ...prev,
+                    name: prev.name || chosen.title,
+                    problemNeed: prev.problemNeed || chosen.problemStatement,
+                    objectives: prev.objectives || chosen.expectedImpact,
+                  }));
+                }
+              }}
+            >
+              <option value="">None (standalone business plan)</option>
+              {approvedIdeas
+                .filter((item) => item.programId === selectedProgramId)
+                .map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title}
+                  </option>
+                ))}
+            </Select>
+          )}
+          {selectedPlan?.ideaSubmission && (
+            <p className="text-[11px] text-text-muted">
+              Linked approved idea: <span className="font-semibold text-text-primary">{selectedPlan.ideaSubmission.title}</span>
+            </p>
+          )}
           {selectedPlan && (
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[11px] text-text-muted">Status:</span>

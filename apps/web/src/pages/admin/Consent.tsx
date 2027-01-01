@@ -199,9 +199,9 @@ export default function AdminConsent() {
 
       <Section title="Status summary" description={`${consents.length} record${consents.length !== 1 ? "s" : ""} tracked.`} className="mb-6">
         <div className="grid gap-4 md:grid-cols-3">
-          <StatCard label="Verified" value={statusCounts.VERIFIED} color="text-success-600" icon={<Icon path="check" size={18} className="ml-3" />} />
-          <StatCard label="Recorded" value={statusCounts.RECORDED} color="text-warning-600" icon={<Icon path="clock" size={18} className="ml-3" />} />
-          <StatCard label="Withdrawn" value={statusCounts.WITHDRAWN} color="text-danger-600" icon={<Icon path="x" size={18} className="ml-3" />} />
+          <StatCard label="Verified" value={statusCounts.VERIFIED} color="text-success-600" icon={<Icon name="check" size={18} className="ml-3" />} />
+          <StatCard label="Recorded" value={statusCounts.RECORDED} color="text-warning-600" icon={<Icon name="clock" size={18} className="ml-3" />} />
+          <StatCard label="Withdrawn" value={statusCounts.WITHDRAWN} color="text-danger-600" icon={<Icon name="x" size={18} className="ml-3" />} />
         </div>
       </Section>
 

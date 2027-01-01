@@ -168,7 +168,8 @@ describe("Cohort and team read access", () => {
     expect(cohorts.body.data.some((cohort: { id: string }) => cohort.id === cohortAId)).toBe(true);
     expect(cohorts.body.data.some((cohort: { id: string }) => cohort.id === cohortBId)).toBe(false);
     const teacherCohortList = cohorts.body.data.find((cohort: { id: string }) => cohort.id === cohortAId);
-    expect(Object.keys(teacherCohortList).sort()).toEqual(["id", "name"]);
+    expect(Object.keys(teacherCohortList).sort()).toEqual(["_count", "createdAt", "id", "name"]);
+    expect(teacherCohortList._count).toEqual({ teams: 2, members: 1 });
 
     const cohort = await request(app)
       .get(`/api/cohorts/${cohortAId}`)
@@ -193,6 +194,23 @@ describe("Cohort and team read access", () => {
     expect(team.body.data.id).toBe(teamAId);
     expect(Object.keys(team.body.data).sort()).toEqual(["cohort", "id", "name"]);
     expect(Object.keys(team.body.data.cohort).sort()).toEqual(["name"]);
+  });
+
+  it("returns zero team and member counts for empty teacher cohorts", async () => {
+    const emptyCohort = await prisma.cohort.create({
+      data: { schoolId: schoolA!.school.id, name: `Empty Cohort ${Date.now()}` },
+      select: { id: true },
+    });
+
+    const response = await request(app)
+      .get("/api/cohorts")
+      .set("Authorization", `Bearer ${teacherAToken}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toContainEqual(expect.objectContaining({
+      id: emptyCohort.id,
+      _count: { teams: 0, members: 0 },
+    }));
   });
 
   it("does not allow teachers to read another school's cohorts or teams by ID", async () => {

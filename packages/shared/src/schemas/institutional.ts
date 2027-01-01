@@ -65,6 +65,8 @@ export const createEnterpriseProgramSchema = z
     academicYearId: uuid,
     name: requiredText(160),
     description: optionalText(2000),
+    objectives: optionalText(4000),
+    eligibility: optionalText(4000),
     startDate: z.string().datetime(),
     endDate: z.string().datetime(),
     participationRules: optionalText(2000),
@@ -82,6 +84,8 @@ export const updateEnterpriseProgramSchema = z
   .object({
     name: z.string().trim().min(1).max(160).optional(),
     description: optionalText(2000),
+    objectives: optionalText(4000),
+    eligibility: optionalText(4000),
     startDate: z.string().datetime().optional(),
     endDate: z.string().datetime().optional(),
     participationRules: optionalText(2000),
@@ -145,7 +149,7 @@ export const createInstitutionStudentSchema = z.object({
     .max(32)
     .optional()
     .transform((value) => (value ? value : undefined)),
-  email: optionalRosterEmail,
+  email: z.string().trim().toLowerCase().min(1, "Personal email is required").max(254).email("Enter a valid email address"),
 });
 
 export type CreateInstitutionStudentInput = z.infer<typeof createInstitutionStudentSchema>;
@@ -192,6 +196,21 @@ export const authorizeStudentsSchema = z.object({
 
 export type AuthorizeStudentsInput = z.infer<typeof authorizeStudentsSchema>;
 
+export const provisionStudentsSchema = z.object({
+  institutionStudentIds: z
+    .array(uuid)
+    .min(1, "Select at least one student")
+    .max(100)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: "Select each student only once",
+    }),
+  programId: uuid.optional(),
+  cohortId: uuid.optional(),
+  teamId: uuid.optional(),
+});
+
+export type ProvisionStudentsInput = z.infer<typeof provisionStudentsSchema>;
+
 export const createProgramInvitationSchema = z.object({
   institutionStudentId: uuid,
   cohortId: uuid,
@@ -207,6 +226,7 @@ const moneyPaise = z.number().int().min(0).max(2_000_000_000);
 
 export const businessPlanInputSchema = z.object({
   programId: uuid,
+  ideaSubmissionId: uuid.optional(),
   name: requiredText(256),
   description: optionalText(2000),
   productOrService: requiredText(2000),
@@ -229,6 +249,60 @@ export const reviewBusinessPlanSchema = z.object({
 });
 
 export type ReviewBusinessPlanInput = z.infer<typeof reviewBusinessPlanSchema>;
+
+export const ideaSubmissionStatusSchema = z.enum([
+  "DRAFT",
+  "SUBMITTED",
+  "UNDER_REVIEW",
+  "APPROVED",
+  "REJECTED",
+  "REVISION_REQUESTED",
+]);
+
+export type IdeaSubmissionStatus = z.infer<typeof ideaSubmissionStatusSchema>;
+
+export const createIdeaSubmissionSchema = z.object({
+  programId: uuid,
+  title: requiredText(200),
+  problemStatement: requiredText(4000),
+  proposedSolution: requiredText(4000),
+  innovationDescription: requiredText(4000),
+  expectedImpact: requiredText(4000),
+  supportingInfo: optionalText(4000),
+});
+
+export type CreateIdeaSubmissionInput = z.infer<typeof createIdeaSubmissionSchema>;
+
+export const updateIdeaSubmissionSchema = z.object({
+  title: requiredText(200).optional(),
+  problemStatement: requiredText(4000).optional(),
+  proposedSolution: requiredText(4000).optional(),
+  innovationDescription: requiredText(4000).optional(),
+  expectedImpact: requiredText(4000).optional(),
+  supportingInfo: optionalText(4000),
+});
+
+export type UpdateIdeaSubmissionInput = z.infer<typeof updateIdeaSubmissionSchema>;
+
+export const reviewIdeaSubmissionSchema = z
+  .object({
+    decision: z.enum(["START_REVIEW", "APPROVE", "REJECT", "REQUEST_REVISION"]),
+    feedback: z.string().trim().max(4000).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (
+      (value.decision === "REJECT" || value.decision === "REQUEST_REVISION") &&
+      (!value.feedback || value.feedback.trim().length < 3)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["feedback"],
+        message: "Feedback is required when rejecting or requesting revisions",
+      });
+    }
+  });
+
+export type ReviewIdeaSubmissionInput = z.infer<typeof reviewIdeaSubmissionSchema>;
 
 export const recordGuardianConsentSchema = z.object({
   programId: uuid,

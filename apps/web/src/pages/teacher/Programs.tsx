@@ -3,11 +3,20 @@ import { Link } from "react-router-dom";
 import { api } from "../../lib/api.ts";
 import { formatDate } from "../../lib/format.ts";
 import { cn } from "../../lib/cn.ts";
-import { Button, Icon, Skeleton } from "../../components/ui.tsx";
+import { Button, ErrorBanner, Icon, Input, Select, Skeleton, Textarea } from "../../components/ui.tsx";
+
+interface AcademicYear {
+  id: string;
+  name: string;
+  status: string;
+}
 
 interface Program {
   id: string;
   name: string;
+  description?: string | null;
+  objectives?: string | null;
+  eligibility?: string | null;
   status: string;
   startDate: string;
   endDate: string;
@@ -43,15 +52,92 @@ function Chip({ children, variant = "neutral" }: { children: React.ReactNode; va
 
 export default function TeacherPrograms() {
   const [programs, setPrograms] = useState<Program[]>([]);
+  const [years, setYears] = useState<AcademicYear[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [showCreate, setShowCreate] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
+  const [academicYearId, setAcademicYearId] = useState("");
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [objectives, setObjectives] = useState("");
+  const [eligibility, setEligibility] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [requireGuardianConsent, setRequireGuardianConsent] = useState(true);
 
-  useEffect(() => {
-    api.get<Program[]>("/api/programs")
-      .then(setPrograms)
+  const loadPrograms = () => {
+    Promise.all([
+      api.get<Program[]>("/api/programs"),
+      api.get<AcademicYear[]>("/api/programs/academic-years"),
+    ])
+      .then(([programList, yearList]) => {
+        setPrograms(programList);
+        setYears(yearList);
+        setAcademicYearId((prev) => prev || yearList.find((y) => y.status === "ACTIVE")?.id || yearList[0]?.id || "");
+      })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadPrograms();
   }, []);
+
+  const createProgram = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    setSuccessMessage("");
+    if (!academicYearId) {
+      setFormError("Select an academic year.");
+      return;
+    }
+    const start = new Date(startDate);
+    const end = new Date(endDate);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) {
+      setFormError("End date must be on or after start date.");
+      return;
+    }
+    setCreating(true);
+    try {
+      await api.post("/api/programs", {
+        academicYearId,
+        name: name.trim(),
+        description: description.trim() || undefined,
+        objectives: objectives.trim() || undefined,
+        eligibility: eligibility.trim() || undefined,
+        startDate: start.toISOString(),
+        endDate: end.toISOString(),
+        requireGuardianConsent,
+      });
+      setName("");
+      setDescription("");
+      setObjectives("");
+      setEligibility("");
+      setStartDate("");
+      setEndDate("");
+      setShowCreate(false);
+      setSuccessMessage("Program created as draft. You can publish it when ready.");
+      loadPrograms();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Failed to create program");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const togglePublish = async (program: Program) => {
+    const nextStatus = program.status === "DRAFT" ? "ACTIVE" : "DRAFT";
+    setError("");
+    try {
+      await api.post(`/api/programs/${program.id}/status`, { status: nextStatus });
+      loadPrograms();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update program status");
+    }
+  };
 
   if (loading)
     return (
@@ -98,8 +184,93 @@ export default function TeacherPrograms() {
             <span className="font-medium text-text-muted">Plans</span>
             <span className="font-semibold text-text-primary">{totalPlans.toLocaleString("en-IN")}</span>
           </div>
+          <Button
+            size="sm"
+            variant={showCreate ? "outline" : "primary"}
+            onClick={() => {
+              setShowCreate((prev) => !prev);
+              setFormError("");
+            }}
+          >
+            {showCreate ? "Cancel" : "Create Program"}
+          </Button>
         </div>
       </div>
+
+      {successMessage && (
+        <div role="status" className="rounded-xl border border-success-200 bg-success-50 px-4 py-3 text-sm text-success-700">
+          {successMessage}
+        </div>
+      )}
+
+      {showCreate && (
+        <div className="rounded-xl border border-border-light bg-surface p-5 shadow-xs space-y-4">
+          <div>
+            <h2 className="text-[15px] font-semibold text-text-primary">Create Program</h2>
+            <p className="text-xs text-text-muted">
+              Create an enterprise program in your institution. You will be assigned as its overseeing teacher.
+            </p>
+          </div>
+          <form onSubmit={(e) => void createProgram(e)} className="space-y-3.5">
+            <div className="grid gap-3 md:grid-cols-2">
+              <Select label="Academic Year" value={academicYearId} onChange={(e) => setAcademicYearId(e.target.value)} required>
+                {years.map((year) => (
+                  <option key={year.id} value={year.id}>
+                    {year.name} ({year.status})
+                  </option>
+                ))}
+              </Select>
+              <Input
+                label="Program Name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Hardware Innovation Lab"
+                required
+              />
+            </div>
+            <Textarea
+              label="Description"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              rows={2}
+              placeholder="Brief overview of the program"
+            />
+            <div className="grid gap-3 md:grid-cols-2">
+              <Textarea
+                label="Objectives"
+                value={objectives}
+                onChange={(e) => setObjectives(e.target.value)}
+                rows={2}
+                placeholder="Key learning and innovation objectives"
+              />
+              <Textarea
+                label="Eligibility"
+                value={eligibility}
+                onChange={(e) => setEligibility(e.target.value)}
+                rows={2}
+                placeholder="Who can participate"
+              />
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <Input label="Start Date" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
+              <Input label="End Date" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} required />
+            </div>
+            <label className="flex items-center gap-2 text-sm text-text-secondary">
+              <input
+                type="checkbox"
+                checked={requireGuardianConsent}
+                onChange={(e) => setRequireGuardianConsent(e.target.checked)}
+                className="rounded border-border-medium text-[#165F4A]"
+              />
+              Require guardian consent before business plan submission
+            </label>
+            {formError && <ErrorBanner message={formError} />}
+            <Button type="submit" disabled={creating}>
+              {creating ? "Creating…" : "Create Program"}
+            </Button>
+          </form>
+        </div>
+      )}
 
       {programs.length === 0 ? (
         <div className="rounded-xl border border-border-light bg-surface shadow-xs">
@@ -160,11 +331,24 @@ export default function TeacherPrograms() {
                   </div>
 
                   {/* Card body */}
-                  <div className="border-t border-border-light px-5 py-4 flex-1">
+                  <div className="border-t border-border-light px-5 py-4 flex-1 space-y-3">
                     <p className="text-[11px] text-text-muted">
                       {formatDate(program.startDate)} – {formatDate(program.endDate)}
                     </p>
-                    <div className="mt-3 grid grid-cols-2 gap-3">
+                    {program.description && (
+                      <p className="text-[12px] text-text-secondary line-clamp-2">{program.description}</p>
+                    )}
+                    {program.objectives && (
+                      <p className="text-[11px] text-text-muted line-clamp-2">
+                        <span className="font-semibold text-text-secondary">Objectives:</span> {program.objectives}
+                      </p>
+                    )}
+                    {program.eligibility && (
+                      <p className="text-[11px] text-text-muted line-clamp-1">
+                        <span className="font-semibold text-text-secondary">Eligibility:</span> {program.eligibility}
+                      </p>
+                    )}
+                    <div className="grid grid-cols-2 gap-3">
                       <div className="rounded-lg bg-surface-50 border border-border-light py-2.5 text-center">
                         <p className="text-[18px] font-bold tabular-nums leading-none text-text-primary">
                           {program._count.enrollments.toLocaleString("en-IN")}
@@ -181,8 +365,17 @@ export default function TeacherPrograms() {
                   </div>
 
                   {/* Card footer */}
-                  <div className="px-5 pb-5">
-                    <Link to="/teacher/business-plans" className="block">
+                  <div className="px-5 pb-5 flex gap-2">
+                    {(program.status === "DRAFT" || program.status === "ACTIVE") && (
+                      <Button
+                        size="sm"
+                        variant={program.status === "DRAFT" ? "primary" : "outline"}
+                        onClick={() => void togglePublish(program)}
+                      >
+                        {program.status === "DRAFT" ? "Publish" : "Unpublish"}
+                      </Button>
+                    )}
+                    <Link to="/teacher/business-plans" className="flex-1 block">
                       <Button size="sm" variant="outline" className="w-full gap-1.5">
                         <Icon path="M9 12h6m-6 4h6m-6-8h6M5 3h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2z" size={13} />
                         Review Business Plans

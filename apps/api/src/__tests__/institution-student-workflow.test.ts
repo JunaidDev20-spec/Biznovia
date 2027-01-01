@@ -35,7 +35,7 @@ describe("institution student roster and activation", () => {
     const response = await request(app)
       .post("/api/admin/students")
       .set("Authorization", `Bearer ${adminAToken}`)
-      .send({ studentCode, fullName: "Roster Test Student", classGrade: "10" });
+      .send({ studentCode, fullName: "Roster Test Student", classGrade: "10", email: `${studentCode.toLowerCase()}@example.test` });
     expect(response.status).toBe(201);
     return response.body.data.id as string;
   }
@@ -113,7 +113,7 @@ describe("institution student roster and activation", () => {
     const created = await request(app)
       .post("/api/admin/students")
       .set("Authorization", `Bearer ${adminAToken}`)
-      .send({ studentCode: `ID-${Date.now()}`, fullName: "Roster Student", classGrade: "10", section: "A" });
+      .send({ studentCode: `ID-${Date.now()}`, fullName: "Roster Student", classGrade: "10", section: "A", email: `roster-${Date.now()}@example.test` });
     expect(created.status).toBe(201);
 
     const updated = await request(app)
@@ -136,7 +136,7 @@ describe("institution student roster and activation", () => {
     const duplicate = await request(app)
       .post("/api/admin/students")
       .set("Authorization", `Bearer ${adminAToken}`)
-      .send({ studentCode: created.body.data.studentCode, fullName: "Duplicate", classGrade: "10" });
+      .send({ studentCode: created.body.data.studentCode, fullName: "Duplicate", classGrade: "10", email: "duplicate@example.test" });
     expect(duplicate.status).toBe(409);
 
     const teacherCreate = await request(app)
@@ -238,6 +238,47 @@ describe("institution student roster and activation", () => {
       .send({ institutionStudentIds: [record.id], programId, cohortId, teamId });
     expect(authorized.status).toBe(201);
     expect(authorized.body.data.invitations).toHaveLength(1);
+  });
+
+  it("does not expose an active program to a student without an enrollment", async () => {
+    const record = await prisma.institutionStudent.create({
+      data: {
+        schoolId: schoolAId,
+        studentCode: `UNENROLLED-${Date.now()}`,
+        studentCodeKey: `unenrolled-${Date.now()}`,
+        fullName: "Unenrolled Student",
+        classGrade: "10",
+      },
+    });
+    const invitation = await request(app)
+      .post("/api/teacher/student-authorizations")
+      .set("Authorization", `Bearer ${teacherAToken}`)
+      .send({ institutionStudentIds: [record.id], programId, cohortId, teamId });
+    expect(invitation.status).toBe(201);
+
+    const username = `unenrolled_${Date.now()}`;
+    const activation = await request(app)
+      .post("/api/auth/activate-student")
+      .send({
+        invitationToken: invitation.body.data.invitations[0].token,
+        username,
+        email: emailFor(username),
+        password: "activationPassword123",
+      });
+    expect(activation.status).toBe(201);
+    const studentToken = activation.body.data.token as string;
+
+    const list = await request(app)
+      .get("/api/programs")
+      .set("Authorization", `Bearer ${studentToken}`);
+    expect(list.status).toBe(200);
+    expect(list.body.data.map((item: { id: string }) => item.id)).toContain(programId);
+    expect(list.body.data.map((item: { id: string }) => item.id)).not.toContain(unassignedProgramId);
+
+    const detail = await request(app)
+      .get(`/api/programs/${unassignedProgramId}`)
+      .set("Authorization", `Bearer ${studentToken}`);
+    expect(detail.status).toBe(403);
   });
 
   it("rejects cross-school roster authorization and activates only through a valid invitation", async () => {

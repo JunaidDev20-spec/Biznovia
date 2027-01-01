@@ -12,9 +12,15 @@ datasource db {
 // ============================================================
 
 enum UserRole {
+  SUPER_ADMIN
   ADMIN
   TEACHER
   STUDENT
+}
+
+enum InstitutionStatus {
+  ACTIVE
+  SUSPENDED
 }
 
 enum AcademicYearStatus {
@@ -42,6 +48,15 @@ enum BusinessPlanStatus {
   CHANGES_REQUESTED
   APPROVED
   REJECTED
+}
+
+enum IdeaSubmissionStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  REVISION_REQUESTED
 }
 
 enum GuardianConsentStatus {
@@ -137,6 +152,7 @@ model School {
   id        String   @id @default(uuid()) @db.Uuid
   name      String
   slug      String   @unique
+  status    InstitutionStatus @default(ACTIVE)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -159,11 +175,14 @@ model School {
   enterprisePrograms        EnterpriseProgram[]
   programInvitations        ProgramInvitation[]
   businessPlans             BusinessPlan[]
+  ideaSubmissions           IdeaSubmission[]
+  ideaReviewHistory         IdeaReviewHistory[]
   guardianConsents          GuardianConsent[]
   guardianConsentEvents     GuardianConsentEvent[]
   teacherProgramAssignments TeacherProgramAssignment[]
   programEnrollments        ProgramEnrollment[]
   institutionStudents       InstitutionStudent[]
+  credentialDeliveries      StudentCredentialDelivery[]
   teacherInvitations        TeacherInvitation[]
 }
 
@@ -178,6 +197,7 @@ model User {
   username     String
   email        String
   passwordHash String
+  mustChangePassword Boolean @default(false)
   role         UserRole
   status       UserStatus @default(ACTIVE)
 
@@ -205,12 +225,16 @@ model User {
   programInvitationsCreated        ProgramInvitation[]
   businessPlans                    BusinessPlan[]
   businessPlansReviewed            BusinessPlan[]             @relation("BusinessPlanReviewedBy")
+  ideaSubmissions                  IdeaSubmission[]           @relation("IdeaSubmissionStudent")
+  ideaSubmissionsReviewed          IdeaSubmission[]           @relation("IdeaSubmissionReviewedBy")
+  ideaReviewsGiven                 IdeaReviewHistory[]        @relation("IdeaReviewHistoryReviewer")
   guardianConsents                 GuardianConsent[]
   consentsRecorded                 GuardianConsent[]          @relation("GuardianConsentRecordedBy")
   consentsVerified                 GuardianConsent[]          @relation("GuardianConsentVerifiedBy")
   consentsWithdrawn                GuardianConsent[]          @relation("GuardianConsentWithdrawnBy")
   guardianConsentEvents            GuardianConsentEvent[]
   institutionStudent               InstitutionStudent?
+  credentialDelivery               StudentCredentialDelivery?
   teacherInvitationsCreated        TeacherInvitation[] @relation("TeacherInvitationCreatedBy")
   teacherInvitationActivated       TeacherInvitation?  @relation("TeacherInvitationActivatedUser")
 
@@ -245,12 +269,45 @@ model InstitutionStudent {
   school      School              @relation(fields: [schoolId], references: [id])
   user        User?               @relation(fields: [userId, schoolId], references: [id, schoolId])
   invitations ProgramInvitation[]
+  credentialDelivery StudentCredentialDelivery?
 
   @@unique([schoolId, studentCodeKey])
   @@unique([id, schoolId])
   @@unique([userId, schoolId])
   @@index([schoolId, status])
   @@index([schoolId, classGrade])
+}
+
+enum CredentialEmailStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model StudentCredentialDelivery {
+  id                 String               @id @default(uuid()) @db.Uuid
+  schoolId           String               @db.Uuid
+  institutionStudentId String             @db.Uuid
+  userId             String               @db.Uuid
+  recipientEmail     String
+  encryptedPassword  String
+  encryptionIv       String
+  encryptionTag      String
+  status             CredentialEmailStatus @default(PENDING)
+  expiresAt          DateTime
+  sentAt             DateTime?
+  failedAt           DateTime?
+  failureReason      String?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+
+  school             School               @relation(fields: [schoolId], references: [id])
+  institutionStudent InstitutionStudent    @relation(fields: [institutionStudentId, schoolId], references: [id, schoolId])
+  user               User                 @relation(fields: [userId, schoolId], references: [id, schoolId])
+
+  @@unique([institutionStudentId, schoolId])
+  @@unique([userId, schoolId])
+  @@index([schoolId, status])
 }
 
 // ============================================================
@@ -312,12 +369,14 @@ model TeacherInvitation {
 model Cohort {
   id        String    @id @default(uuid()) @db.Uuid
   schoolId  String    @db.Uuid
+  programId String?   @db.Uuid
   name      String
   startDate DateTime?
   endDate   DateTime?
   createdAt DateTime  @default(now())
 
   school      School              @relation(fields: [schoolId], references: [id])
+  program     EnterpriseProgram?  @relation(fields: [programId, schoolId], references: [id, schoolId], onDelete: SetNull)
   teams       Team[]
   invitations StudentInvitation[]
   programInvitations ProgramInvitation[]
@@ -326,6 +385,7 @@ model Cohort {
   @@unique([schoolId, name])
   @@unique([id, schoolId])
   @@index([schoolId])
+  @@index([schoolId, programId])
 }
 
 // ============================================================
@@ -795,6 +855,8 @@ model EnterpriseProgram {
   academicYearId         String                  @db.Uuid
   name                   String
   description            String?
+  objectives             String?
+  eligibility            String?
   startDate              DateTime
   endDate                DateTime
   status                 EnterpriseProgramStatus @default(DRAFT)
@@ -811,6 +873,8 @@ model EnterpriseProgram {
   enrollments        ProgramEnrollment[]
   invitations        ProgramInvitation[]
   businessPlans      BusinessPlan[]
+  ideaSubmissions    IdeaSubmission[]
+  cohorts            Cohort[]
   guardianConsents   GuardianConsent[]
   businesses         Business[]
 
@@ -916,11 +980,12 @@ model ProgramInvitation {
 // ============================================================
 
 model BusinessPlan {
-  id         String  @id @default(uuid()) @db.Uuid
-  schoolId   String  @db.Uuid
-  programId  String  @db.Uuid
-  studentId  String  @db.Uuid
-  businessId String? @db.Uuid
+  id               String  @id @default(uuid()) @db.Uuid
+  schoolId         String  @db.Uuid
+  programId        String  @db.Uuid
+  studentId        String  @db.Uuid
+  businessId       String? @db.Uuid
+  ideaSubmissionId String? @db.Uuid
 
   name                      String
   description               String?
@@ -944,17 +1009,73 @@ model BusinessPlan {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  school     School            @relation(fields: [schoolId], references: [id])
-  program    EnterpriseProgram @relation(fields: [programId, schoolId], references: [id, schoolId])
-  student    User              @relation(fields: [studentId, schoolId], references: [id, schoolId])
-  business   Business?         @relation(fields: [businessId, schoolId], references: [id, schoolId], onDelete: SetNull)
-  reviewedBy User?             @relation("BusinessPlanReviewedBy", fields: [reviewedById, schoolId], references: [id, schoolId])
+  school         School            @relation(fields: [schoolId], references: [id])
+  program        EnterpriseProgram @relation(fields: [programId, schoolId], references: [id, schoolId])
+  student        User              @relation(fields: [studentId, schoolId], references: [id, schoolId])
+  business       Business?         @relation(fields: [businessId, schoolId], references: [id, schoolId], onDelete: SetNull)
+  ideaSubmission IdeaSubmission?   @relation(fields: [ideaSubmissionId, schoolId], references: [id, schoolId], onDelete: SetNull)
+  reviewedBy     User?             @relation("BusinessPlanReviewedBy", fields: [reviewedById, schoolId], references: [id, schoolId])
 
   @@unique([programId, studentId])
   @@unique([id, schoolId])
   @@unique([businessId, schoolId])
+  @@unique([ideaSubmissionId, schoolId])
   @@index([schoolId, status])
   @@index([schoolId, programId])
+}
+
+// ============================================================
+// IDEA SUBMISSIONS (Batch 1)
+// ============================================================
+
+model IdeaSubmission {
+  id                    String               @id @default(uuid()) @db.Uuid
+  schoolId              String               @db.Uuid
+  programId             String               @db.Uuid
+  studentId             String               @db.Uuid
+  title                 String
+  problemStatement      String
+  proposedSolution      String
+  innovationDescription String
+  expectedImpact        String
+  supportingInfo        String?
+  status                IdeaSubmissionStatus @default(DRAFT)
+  submittedAt           DateTime?
+  reviewedById          String?              @db.Uuid
+  reviewedAt            DateTime?
+  feedback              String?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  school        School              @relation(fields: [schoolId], references: [id])
+  program       EnterpriseProgram   @relation(fields: [programId, schoolId], references: [id, schoolId])
+  student       User                @relation("IdeaSubmissionStudent", fields: [studentId, schoolId], references: [id, schoolId])
+  reviewedBy    User?               @relation("IdeaSubmissionReviewedBy", fields: [reviewedById, schoolId], references: [id, schoolId])
+  reviewHistory IdeaReviewHistory[]
+  businessPlan  BusinessPlan?
+
+  @@unique([id, schoolId])
+  @@unique([schoolId, programId, studentId, title])
+  @@index([schoolId, studentId])
+  @@index([schoolId, programId, status])
+}
+
+model IdeaReviewHistory {
+  id               String               @id @default(uuid()) @db.Uuid
+  schoolId         String               @db.Uuid
+  ideaSubmissionId String               @db.Uuid
+  reviewerId       String               @db.Uuid
+  previousStatus   IdeaSubmissionStatus
+  newStatus        IdeaSubmissionStatus
+  feedback         String?
+  reviewedAt       DateTime             @default(now())
+
+  school         School         @relation(fields: [schoolId], references: [id])
+  ideaSubmission IdeaSubmission @relation(fields: [ideaSubmissionId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  reviewer       User           @relation("IdeaReviewHistoryReviewer", fields: [reviewerId, schoolId], references: [id, schoolId])
+
+  @@unique([id, schoolId])
+  @@index([schoolId, ideaSubmissionId, reviewedAt])
 }
 
 // ============================================================

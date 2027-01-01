@@ -84,6 +84,7 @@ describe("Institutional readiness remediation", () => {
         studentCode: `REM-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         fullName: `Remediation ${label}`,
         classGrade: "10",
+        email: `${label.toLowerCase()}-${Date.now()}@example.test`,
       });
     expect(response.status).toBe(201);
     return response.body.data.id as string;

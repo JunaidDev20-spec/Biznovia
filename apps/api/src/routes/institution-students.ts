@@ -7,6 +7,7 @@ import {
   updateInstitutionStudentSchema,
 } from "@biznovia/shared";
 import * as rosterService from "../services/institution-student.js";
+import * as provisioningService from "../services/student-provisioning.js";
 
 const router = Router();
 
@@ -55,7 +56,36 @@ router.post("/students/import", async (req, res, next) => {
       req.user!.userId,
       parsed.data.csv,
     );
-    return success(res, summary, 201);
+    const provisioning = [];
+    for (const created of summary.created) {
+      try {
+        provisioning.push({
+          rowNumber: created.rowNumber,
+          ...(await provisioningService.provisionInstitutionStudent(
+          req.user!.schoolId,
+          req.user!.userId,
+          created.id,
+          )),
+        });
+      } catch (err) {
+        provisioning.push({
+          accountCreated: false,
+          emailStatus: "NOT_ATTEMPTED" as const,
+          rowNumber: created.rowNumber,
+          studentId: created.studentCode,
+          account: null,
+          message: err instanceof Error ? err.message : "Could not provision student",
+        });
+      }
+    }
+    return success(res, {
+      ...summary,
+      accountCreatedCount: provisioning.filter((item) => item.accountCreated).length,
+      emailSentCount: provisioning.filter((item) => item.emailStatus === "SENT").length,
+      emailFailedCount: provisioning.filter((item) => item.emailStatus === "FAILED").length,
+      provisioningFailedCount: provisioning.filter((item) => !item.accountCreated).length,
+      provisioning,
+    }, 201);
   } catch (err) {
     next(err);
   }
@@ -73,6 +103,44 @@ router.post("/students", async (req, res, next) => {
       parsed.data,
     );
     return success(res, student, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/students/:id/provision", async (req, res, next) => {
+  try {
+    const result = await provisioningService.provisionInstitutionStudent(
+      req.user!.schoolId,
+      req.user!.userId,
+      paramId(req),
+    );
+    return success(res, result, 201);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/students/:id/credential-email/resend", async (req, res, next) => {
+  try {
+    const result = await provisioningService.resendStudentCredentialEmail(
+      req.user!.schoolId,
+      paramId(req),
+    );
+    return success(res, result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/students/:id/credential-email/reissue", async (req, res, next) => {
+  try {
+    const result = await provisioningService.reissueStudentCredential(
+      req.user!.schoolId,
+      req.user!.userId,
+      paramId(req),
+    );
+    return success(res, result);
   } catch (err) {
     next(err);
   }

@@ -17,7 +17,7 @@
  * a corresponding database migration to update existing records.
  */
 export interface DemoAccount {
-  role: "ADMIN" | "TEACHER" | "STUDENT";
+  role: "SUPER_ADMIN" | "ADMIN" | "TEACHER" | "STUDENT";
   name: string;
   username: string;
   email: string;

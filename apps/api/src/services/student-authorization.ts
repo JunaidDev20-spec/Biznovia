@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { PrismaClientKnownRequestError } from "@prisma/client/runtime/library";
 import type { Prisma } from "@prisma/client";
 import prisma from "../lib/prisma.js";
-import { hashPassword } from "../lib/password.js";
+import { hashPassword, verifyPassword } from "../lib/password.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { writeAuditTx } from "./audit.js";
 
@@ -52,6 +52,8 @@ const invitationSelect = {
       section: true,
       status: true,
       userId: true,
+      email: true,
+      credentialDelivery: { select: { status: true } },
     },
   },
 } satisfies Prisma.ProgramInvitationSelect;
@@ -78,6 +80,8 @@ function toInvitationView(row: InvitationRow) {
           classGrade: student.classGrade,
           section: student.section,
           accountActivated: student.userId !== null,
+          hasEmail: Boolean(student.email),
+          credentialEmailStatus: student.credentialDelivery?.status ?? null,
         }
       : null,
   };
@@ -95,6 +99,105 @@ async function assertTeacherProgram(schoolId: string, teacherId: string, program
   });
   if (!assignment) throw forbidden("You are not assigned to this program");
   return program;
+}
+
+export async function assertProvisioningContext(
+  schoolId: string,
+  teacherId: string,
+  programId: string,
+  cohortId: string,
+  teamId?: string,
+) {
+  const program = await assertTeacherProgram(schoolId, teacherId, programId);
+  if (program.status !== "ACTIVE") throw conflict("Only active programs accept student accounts");
+
+  const cohort = await prisma.cohort.findUnique({
+    where: { id_schoolId: { id: cohortId, schoolId } },
+    select: { id: true, name: true },
+  });
+  if (!cohort) throw notFound("Cohort not found");
+
+  if (teamId) {
+    const team = await prisma.team.findUnique({
+      where: { id_schoolId: { id: teamId, schoolId } },
+      select: { id: true, cohortId: true, name: true },
+    });
+    if (!team) throw notFound("Team not found");
+    if (team.cohortId !== cohortId) throw badRequest("Team does not belong to this cohort");
+  }
+  return { program, cohort };
+}
+
+export async function assertTeacherStudentAccess(
+  schoolId: string,
+  teacherId: string,
+  institutionStudentId: string,
+) {
+  const roster = await prisma.institutionStudent.findUnique({
+    where: { id_schoolId: { id: institutionStudentId, schoolId } },
+    select: { id: true, userId: true },
+  });
+  if (!roster || !roster.userId) throw notFound("Provisioned student not found");
+
+  const activeEnrollments = await prisma.programEnrollment.findMany({
+    where: {
+      schoolId,
+      studentId: roster.userId,
+      status: "ACTIVE",
+    },
+    select: { programId: true },
+  });
+
+  if (activeEnrollments.length > 0) {
+    const assigned = await prisma.teacherProgramAssignment.findFirst({
+      where: {
+        schoolId,
+        teacherId,
+        programId: { in: activeEnrollments.map((e) => e.programId) },
+      },
+      select: { id: true },
+    });
+    if (!assigned) {
+      throw forbidden("You are not assigned to a program containing this student");
+    }
+  }
+  return roster;
+}
+
+export async function changeStudentPassword(
+  schoolId: string,
+  userId: string,
+  currentPassword: string,
+  newPassword: string,
+) {
+  const user = await prisma.user.findUnique({
+    where: { id_schoolId: { id: userId, schoolId } },
+    select: { id: true, role: true, passwordHash: true, mustChangePassword: true },
+  });
+  if (!user || user.role !== "STUDENT") throw notFound("Student account not found");
+  if (!verifyPassword(currentPassword, user.passwordHash)) {
+    throw conflict("Current password is incorrect");
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id_schoolId: { id: userId, schoolId } },
+      data: { passwordHash: hashPassword(newPassword), mustChangePassword: false },
+    });
+    await tx.studentCredentialDelivery.deleteMany({
+      where: { schoolId, userId },
+    });
+    await writeAuditTx(tx, {
+      schoolId,
+      actorId: userId,
+      action: "UPDATE",
+      entityType: "STUDENT_PASSWORD",
+      entityId: userId,
+      metadata: { event: "TEMPORARY_PASSWORD_CHANGED" },
+    });
+  });
+
+  return { mustChangePassword: false, message: "Password changed successfully" };
 }
 
 export async function listTeacherRoster(
@@ -123,6 +226,8 @@ export async function listTeacherRoster(
       section: true,
       status: true,
       userId: true,
+      email: true,
+      credentialDelivery: { select: { status: true, failureReason: true } },
     },
     orderBy: [{ classGrade: "asc" }, { fullName: "asc" }],
     take: 500,
@@ -134,8 +239,12 @@ export async function listTeacherRoster(
     fullName: row.fullName,
     classGrade: row.classGrade,
     section: row.section,
+    email: row.email,
     status: row.status,
     accountActivated: row.userId !== null,
+    hasEmail: Boolean(row.email),
+    credentialEmailStatus: row.credentialDelivery?.status ?? null,
+    credentialEmailFailureReason: row.credentialDelivery?.failureReason ?? null,
   }));
 }
 

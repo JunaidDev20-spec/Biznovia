@@ -14,7 +14,7 @@ function isValidAuthUser(value: unknown): value is AuthUser {
   return (
     typeof candidate.id === "string" &&
     candidate.id.length > 0 &&
-    (candidate.role === "ADMIN" || candidate.role === "TEACHER" || candidate.role === "STUDENT")
+    (candidate.role === "SUPER_ADMIN" || candidate.role === "ADMIN" || candidate.role === "TEACHER" || candidate.role === "STUDENT")
   );
 }
 
@@ -68,10 +68,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("youthbiz:unauthorized", handleUnauthorized);
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (identifier: string, password: string) => {
     const data = await api.post<{ token: string; user: AuthUser }>(
       "/api/auth/login",
-      { email, password },
+      { identifier, password },
     );
     authVersionRef.current += 1;
     setToken(data.token);

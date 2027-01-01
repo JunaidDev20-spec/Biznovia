@@ -77,10 +77,10 @@ export default function AdminProposals() {
 
       <Section title="Overview" description={`${stats.total} plan${stats.total !== 1 ? "s" : ""} tracked across all programs.`} className="mb-6">
         <div className="grid gap-4 md:grid-cols-4">
-          <StatCard label="Total plans" value={stats.total} icon={<Icon path="file" size={18} className="ml-3" />} />
-          <StatCard label="Under review" value={stats.submitted} color="text-sky-600" icon={<Icon path="clock" size={18} className="ml-3" />} />
-          <StatCard label="Approved" value={stats.approved} color="text-success-600" icon={<Icon path="check" size={18} className="ml-3" />} />
-          <StatCard label="Rejected / changes" value={stats.rejected} color="text-danger-600" icon={<Icon path="x" size={18} className="ml-3" />} />
+          <StatCard label="Total plans" value={stats.total} icon={<Icon name="file" size={18} className="ml-3" />} />
+          <StatCard label="Under review" value={stats.submitted} color="text-sky-600" icon={<Icon name="clock" size={18} className="ml-3" />} />
+          <StatCard label="Approved" value={stats.approved} color="text-success-600" icon={<Icon name="check" size={18} className="ml-3" />} />
+          <StatCard label="Rejected / changes" value={stats.rejected} color="text-danger-600" icon={<Icon name="x" size={18} className="ml-3" />} />
         </div>
       </Section>
 

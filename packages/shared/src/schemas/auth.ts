@@ -9,11 +9,14 @@ const emailField = z
   .email("Enter a valid email address");
 
 export const loginSchema = z.object({
-  email: emailField,
+  email: emailField.optional(),
+  identifier: z.string().trim().min(1).max(128).optional(),
   password: z.string().min(1).max(128),
   // Optional: when provided, scopes the lookup to a single school.
   // When omitted, the server tries all users with the given email.
   schoolSlug: z.string().max(64).optional(),
+}).refine((value) => value.email !== undefined || value.identifier !== undefined, {
+  message: "Email address or Student ID is required",
 });
 
 export type LoginInput = z.infer<typeof loginSchema>;

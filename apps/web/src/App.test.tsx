@@ -100,6 +100,7 @@ describe("App routing and public homepage", () => {
   });
 
   it.each([
+    ["SUPER_ADMIN", "/super-admin"],
     ["ADMIN", "/admin"],
     ["TEACHER", "/teacher"],
     ["STUDENT", "/student"],
@@ -114,7 +115,7 @@ describe("App routing and public homepage", () => {
     );
   });
 
-  it.each(["/admin", "/teacher", "/student"])(
+  it.each(["/super-admin", "/admin", "/teacher", "/student"])(
     "redirects unauthenticated visitors from %s to /login",
     async (protectedPath) => {
       renderAt(protectedPath);
@@ -125,6 +126,16 @@ describe("App routing and public homepage", () => {
       expect(window.location.pathname).toBe("/login");
     },
   );
+
+  it("keeps role-specific dashboard routes isolated", () => {
+    mockAuthState.user = makeUser("ADMIN");
+    renderAt("/super-admin");
+    expect(window.location.pathname).toBe("/admin");
+
+    mockAuthState.user = makeUser("SUPER_ADMIN");
+    renderAt("/admin");
+    expect(window.location.pathname).toBe("/super-admin");
+  });
 
   it("redirects unknown paths to the public homepage", () => {
     renderAt("/non-existent-route");

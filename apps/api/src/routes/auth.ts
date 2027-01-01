@@ -26,7 +26,8 @@ router.post("/login", async (req, res, next) => {
     if (!parsed.success) {
       return failure(res, parsed.error.issues[0]?.message ?? "Invalid request", 400);
     }
-    const { email, password, schoolSlug } = parsed.data;
+    const { email, identifier, password, schoolSlug } = parsed.data;
+    const loginIdentifier = (identifier ?? email)!;
 
     // Find candidate users.  Email is unique per-school, not globally,
     // so the same email may exist in different schools.  If schoolSlug
@@ -35,10 +36,13 @@ router.post("/login", async (req, res, next) => {
     // by convention); the login schema also trims and lowercases input.
     const users = await prisma.user.findMany({
       where: {
-        email: { equals: email, mode: "insensitive" },
+        OR: [
+          { email: { equals: loginIdentifier, mode: "insensitive" } },
+          { role: "STUDENT", username: { equals: loginIdentifier, mode: "insensitive" } },
+        ],
         ...(schoolSlug ? { school: { slug: schoolSlug } } : {}),
       },
-      include: { school: { select: { name: true, slug: true } } },
+      include: { school: { select: { name: true, slug: true, status: true } } },
     });
 
     // Verify password against each candidate (bcrypt compare is the
@@ -58,6 +62,9 @@ router.post("/login", async (req, res, next) => {
     if (matched.status === "SUSPENDED") {
       return failure(res, "This account has been suspended", 403);
     }
+    if (matched.role !== "SUPER_ADMIN" && matched.school.status !== "ACTIVE") {
+      return failure(res, "This institution has been suspended", 403);
+    }
 
     const token = signToken({
       userId: matched.id,
@@ -76,6 +83,7 @@ router.post("/login", async (req, res, next) => {
         role: matched.role,
         schoolId: matched.schoolId,
         school: matched.school,
+        mustChangePassword: matched.mustChangePassword,
       },
     });
   } catch (err) {
@@ -125,6 +133,7 @@ router.get("/me", requireAuth, async (req, res, next) => {
         name: true,
         role: true,
         status: true,
+        mustChangePassword: true,
         schoolId: true,
         school: { select: { name: true, slug: true } },
       },
@@ -146,6 +155,37 @@ router.get("/me", requireAuth, async (req, res, next) => {
 // for API symmetry and future blacklisting support.
 router.post("/logout", requireAuth, (_req, res) => {
   return success(res, { message: "Logged out" });
+});
+
+router.post("/change-password", requireAuth, async (req, res, next) => {
+  try {
+    if (req.user?.role !== "STUDENT") {
+      return failure(res, "Only students can change their student password here", 403);
+    }
+    const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
+    const newPassword = typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
+    const confirmPassword = typeof req.body?.confirmPassword === "string" ? req.body.confirmPassword : "";
+    if (!currentPassword || newPassword.length < 8 || newPassword.length > 128) {
+      return failure(res, "Enter your current password and a new password of 8-128 characters", 400);
+    }
+    if (newPassword !== confirmPassword) {
+      return failure(res, "New password and confirmation must match", 400);
+    }
+    if (newPassword === currentPassword) {
+      return failure(res, "The new password must be different from the current password", 400);
+    }
+
+    const result = await authorizationService.changeStudentPassword(
+      req.user.schoolId,
+      req.user.userId,
+      currentPassword,
+      newPassword,
+    );
+    return success(res, result);
+  } catch (err) {
+    if (err instanceof HttpError) return failure(res, err.message, err.status);
+    next(err);
+  }
 });
 
 // GET /api/auth/register-student/preview?token=

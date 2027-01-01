@@ -77,7 +77,7 @@ async function createRosterStudent(studentCode: string, fullName: string) {
   const res = await request(app)
     .post("/api/admin/students")
     .set("Authorization", `Bearer ${adminToken}`)
-    .send({ studentCode, fullName, classGrade: "10" });
+    .send({ studentCode, fullName, classGrade: "10", email: `${studentCode.toLowerCase()}@example.test` });
   expect(res.status).toBe(201);
   created.rosterStudents.push(res.body.data.id);
   return res.body.data.id as string;

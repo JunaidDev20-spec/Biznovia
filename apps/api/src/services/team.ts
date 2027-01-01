@@ -10,7 +10,21 @@ export async function getStudentTeams(userId: string, schoolId: string) {
     include: {
       team: {
         include: {
-          cohort: { select: { id: true, name: true } },
+          cohort: {
+            select: {
+              id: true,
+              name: true,
+              startDate: true,
+              endDate: true,
+              program: { select: { id: true, name: true, status: true } },
+            },
+          },
+          members: {
+            orderBy: { joinedAt: "asc" },
+            include: {
+              user: { select: { id: true, name: true, username: true } },
+            },
+          },
           _count: { select: { members: true, businesses: true } },
         },
       },

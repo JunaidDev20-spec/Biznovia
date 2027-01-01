@@ -19,6 +19,7 @@ const studentSelect = {
   user: {
     select: { id: true, username: true, email: true, name: true, status: true },
   },
+  credentialDelivery: { select: { status: true, failureReason: true } },
 } satisfies Prisma.InstitutionStudentSelect;
 
 type StudentRow = Prisma.InstitutionStudentGetPayload<{ select: typeof studentSelect }>;
@@ -39,6 +40,8 @@ export interface InstitutionStudentView {
     name: string;
     status: string;
   } | null;
+  credentialEmailStatus: "PENDING" | "SENT" | "FAILED" | null;
+  credentialEmailFailureReason: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -54,6 +57,8 @@ function toView(row: StudentRow): InstitutionStudentView {
     status: row.status,
     accountActivated: row.userId !== null,
     account: row.user,
+    credentialEmailStatus: row.credentialDelivery?.status ?? null,
+    credentialEmailFailureReason: row.credentialDelivery?.failureReason ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -122,7 +127,7 @@ export async function createInstitutionStudent(
     fullName: string;
     classGrade: string;
     section?: string;
-    email?: string;
+    email: string;
   },
 ) {
   try {
@@ -135,7 +140,7 @@ export async function createInstitutionStudent(
           fullName: input.fullName.trim(),
           classGrade: input.classGrade.trim(),
           section: input.section?.trim() || null,
-          email: input.email ?? null,
+          email: input.email.trim().toLowerCase(),
         },
         select: studentSelect,
       });
@@ -306,5 +311,5 @@ export async function importInstitutionStudents(
 }
 
 export function rosterCsvTemplate(): string {
-  return "studentId,fullName,classGrade,section,email\nSTU-001,Asha Rao,8,A,\n";
+  return "studentId,fullName,classGrade,section,email\nSTU-001,Asha Rao,8,A,student@example.com\n";
 }

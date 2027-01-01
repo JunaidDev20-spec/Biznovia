@@ -10,7 +10,7 @@ import {
 import { cn } from "../lib/cn.ts";
 
 // ---- Icon (single consistent outline family) ----
-const ICONS: Record<string, string> = {
+const ICONS = {
   mail: "M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z M22 6l-10 7L2 6",
   graduationCap: "M22 10v6M2 10l10-5 10 5-10 5z M6 12v5c3 3 9 3 12 0v-5",
   layout: "M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6",
@@ -112,19 +112,25 @@ const ICONS: Record<string, string> = {
   file: "M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z",
   fileText: "M9 12h6m-6 4h6m-6-4h6m-6-10h6a2 2 0 012 2v12a2 2 0 01-2 2H9a2 2 0 01-2-2V4a2 2 0 012-2z",
   wallet: "M19 4a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z",
-};
+} satisfies Record<string, string>;
 
 interface IconProps {
-  name?: keyof typeof ICONS;
+  name?: IconName;
   path?: string;
   size?: number;
   className?: string;
   title?: string;
   style?: React.CSSProperties;
 }
+export type IconName = keyof typeof ICONS;
+
 export function Icon({ name, path, size = 18, className = "", title, style }: IconProps) {
-  const d = path ?? (name ? ICONS[name] : undefined);
-  if (!d) return null;
+  const d = path ?? (
+    name && Object.prototype.hasOwnProperty.call(ICONS, name)
+      ? ICONS[name]
+      : undefined
+  );
+  if (!d || !/^[Mm](?:\s|[-+.\d])/.test(d.trim())) return null;
   return (
     <svg
       className={cn("shrink-0", className)}
